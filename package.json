@@ -1,0 +1,20 @@
+{
+  "name": "aegis-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aegis — Policy-Enforced Smart Vaults & Autonomous HTTP 402 (x402) Payment Rails for AI Agents on Stellar Soroban",
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "dev:gateway": "pnpm --filter @aegis/gateway dev",
+    "dev:web": "pnpm --filter @aegis/web dev",
+    "dev:mcp": "pnpm --filter @aegis/mcp-server dev",
+    "contract:build": "stellar contract build",
+    "contract:test": "cargo test --workspace"
+  }
+}
