@@ -1,0 +1,40 @@
+{
+  "network": "testnet",
+  "networkPassphrase": "Test SDF Network ; September 2015",
+  "rpcUrl": "https://soroban-testnet.stellar.org",
+  "horizonUrl": "https://horizon-testnet.stellar.org",
+  "explorerBaseUrl": "https://stellar.expert/explorer/testnet",
+  "contractId": "CABBITMSHYN7FVXTQWDVDPRKILFHMAV3GDSTGGHRLI45UY73ALGGUCKH",
+  "wasmHash": "50bcb7e9a4f70bb7c9b6ac3e771611fe41fbc6cd08386c9d62cd5f9cc88c494a",
+  "wasmSizeBytes": 13483,
+  "nativeXlmSac": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+  "deployerPublicKey": "GARMOVE3OZJW45U5TZ6DHKH5S2GFBLJXYGFOM5KAEOBCPOW2ZN5IRYQP",
+  "demoVaultId": 1,
+  "demoAgentPublicKey": "GAJ5GTWI7ZQR2L2E775BYOPFWEWOJE5HDOT22E67XPKFLSERMKLDIVKO",
+  "demoRecipientPublicKey": "GD5MG5XO7TW6T3HZR22C6VBDCZXFQ6TDMSCH7LHJQUAP6IVL5CFVGG5Q",
+  "demoPolicy": {
+    "perTxCap": "20000000",
+    "windowCap": "50000000",
+    "windowSeconds": 3600,
+    "expiresAt": 1798585081
+  },
+  "demoTaskHash": "950db4f388ea59813a14cde9f93cdfcc60c7c05cef3fd4814f37f64005e380c2",
+  "demoPaymentAmount": "15000000",
+  "demoPaymentTimestamp": 1798498721,
+  "txHashes": {
+    "upload": "87fc46fbc41694694e6196d4fb06fccaf93178117fbd91b7c2a2b74872beed43",
+    "deploy": "b2152c61aa19d1df818edca80335448d41b369af7188e584f822959aab2ff0a1",
+    "init": "09d760cfac3ce4a158a8398ebf6e4316c64423ba85c6eb2f7081740149b68af8",
+    "deposit": "38785930902eb18c95da30c7aa89b3c2b80979be473b4f5be92cd9f8d909f993",
+    "registerAgent": "717fd0d7b96c4738749f64a4f166d9962adb25d2292079276c94f903d06ba7e7",
+    "agentPay": "979a395bf9665fc9a7e66a1de3e1e5d1ba59d21d2364503271d715f91cdb8c06"
+  },
+  "rejectedProof": {
+    "errorCode": 7,
+    "errorName": "PerTxCapExceeded",
+    "attemptedAmount": "50000000",
+    "perTxCap": "20000000",
+    "taskHash": "c604ef93e7417959f4a4f0702401cbbd016e547b353114a4c9386ed013d0b979",
+    "error": "transaction simulation failed: HostError: Error(Contract, #7): escalating Ok(ScErrorType::Contract) frame-exit to Err"
+  }
+}

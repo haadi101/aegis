@@ -1,0 +1,426 @@
+#![no_std]
+
+pub mod errors;
+pub mod events;
+pub mod types;
+
+use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, Vec};
+
+pub use errors::AegisError;
+pub use types::{AgentPolicy, DataKey, PaymentReceipt, Vault, BUMP_AMOUNT, BUMP_THRESHOLD};
+
+#[contract]
+pub struct AegisVault;
+
+fn bump_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(BUMP_THRESHOLD, BUMP_AMOUNT);
+}
+
+fn load_vault(env: &Env, vault_id: u64) -> Result<Vault, AegisError> {
+    let key = DataKey::Vault(vault_id);
+    let vault: Vault = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .ok_or(AegisError::VaultNotFound)?;
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+    Ok(vault)
+}
+
+fn save_vault(env: &Env, vault: &Vault) {
+    let key = DataKey::Vault(vault.id);
+    env.storage().persistent().set(&key, vault);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+}
+
+fn load_policy(env: &Env, vault_id: u64, agent: &Address) -> Result<AgentPolicy, AegisError> {
+    let key = DataKey::AgentPolicy(vault_id, agent.clone());
+    let policy: AgentPolicy = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .ok_or(AegisError::AgentNotRegistered)?;
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+    Ok(policy)
+}
+
+fn save_policy(env: &Env, policy: &AgentPolicy) {
+    let key = DataKey::AgentPolicy(policy.vault_id, policy.agent.clone());
+    env.storage().persistent().set(&key, policy);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+}
+
+fn validate_policy(
+    now: u64,
+    per_tx_cap: i128,
+    window_cap: i128,
+    window_seconds: u64,
+    expires_at: u64,
+) -> Result<(), AegisError> {
+    if per_tx_cap <= 0 || window_cap < per_tx_cap || window_seconds == 0 || expires_at <= now {
+        return Err(AegisError::InvalidPolicy);
+    }
+    Ok(())
+}
+
+#[contractimpl]
+impl AegisVault {
+    pub fn init(env: Env, owner: Address, token: Address) -> u64 {
+        owner.require_auth();
+
+        let next_id: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::NextVaultId)
+            .unwrap_or(1u64);
+        let vault_id = next_id;
+        env.storage()
+            .instance()
+            .set(&DataKey::NextVaultId, &(next_id + 1));
+        bump_instance(&env);
+
+        let now = env.ledger().timestamp();
+        let vault = Vault {
+            id: vault_id,
+            owner: owner.clone(),
+            token,
+            balance: 0,
+            frozen: false,
+            created_at: now,
+        };
+        save_vault(&env, &vault);
+
+        let owner_key = DataKey::OwnerVaults(owner);
+        let mut owner_vaults: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&owner_key)
+            .unwrap_or_else(|| Vec::new(&env));
+        owner_vaults.push_back(vault_id);
+        env.storage().persistent().set(&owner_key, &owner_vaults);
+        env.storage()
+            .persistent()
+            .extend_ttl(&owner_key, BUMP_THRESHOLD, BUMP_AMOUNT);
+
+        vault_id
+    }
+
+    pub fn deposit(
+        env: Env,
+        vault_id: u64,
+        from: Address,
+        amount: i128,
+    ) -> Result<(), AegisError> {
+        from.require_auth();
+
+        if amount <= 0 {
+            return Err(AegisError::InvalidAmount);
+        }
+
+        let mut vault = load_vault(&env, vault_id)?;
+        let token_client = token::Client::new(&env, &vault.token);
+        token_client.transfer(&from, &env.current_contract_address(), &amount);
+
+        vault.balance = vault
+            .balance
+            .checked_add(amount)
+            .ok_or(AegisError::InvalidAmount)?;
+        save_vault(&env, &vault);
+        bump_instance(&env);
+
+        events::emit_deposit(&env, vault_id, &from, amount, vault.balance);
+        Ok(())
+    }
+
+    /// Emergency withdraw works even when the vault is frozen.
+    pub fn withdraw(
+        env: Env,
+        vault_id: u64,
+        to: Address,
+        amount: i128,
+    ) -> Result<(), AegisError> {
+        let mut vault = load_vault(&env, vault_id)?;
+        vault.owner.require_auth();
+
+        if amount <= 0 {
+            return Err(AegisError::InvalidAmount);
+        }
+        if vault.balance < amount {
+            return Err(AegisError::InsufficientBalance);
+        }
+
+        vault.balance -= amount;
+        save_vault(&env, &vault);
+        bump_instance(&env);
+
+        let token_client = token::Client::new(&env, &vault.token);
+        token_client.transfer(&env.current_contract_address(), &to, &amount);
+
+        events::emit_withdraw(&env, vault_id, &to, amount, vault.balance);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_agent(
+        env: Env,
+        vault_id: u64,
+        agent: Address,
+        per_tx_cap: i128,
+        window_cap: i128,
+        window_seconds: u64,
+        allowed_recipients: Vec<Address>,
+        expires_at: u64,
+    ) -> Result<(), AegisError> {
+        let vault = load_vault(&env, vault_id)?;
+        vault.owner.require_auth();
+
+        let now = env.ledger().timestamp();
+        validate_policy(now, per_tx_cap, window_cap, window_seconds, expires_at)?;
+
+        let policy = AgentPolicy {
+            vault_id,
+            agent: agent.clone(),
+            per_tx_cap,
+            window_cap,
+            window_seconds,
+            window_start: now,
+            window_spent: 0,
+            allowed_recipients,
+            expires_at,
+            revoked: false,
+            total_spent: 0,
+            tx_count: 0,
+        };
+        save_policy(&env, &policy);
+        bump_instance(&env);
+
+        events::emit_policy_updated(
+            &env,
+            vault_id,
+            &agent,
+            per_tx_cap,
+            window_cap,
+            window_seconds,
+            expires_at,
+        );
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_policy(
+        env: Env,
+        vault_id: u64,
+        agent: Address,
+        per_tx_cap: i128,
+        window_cap: i128,
+        window_seconds: u64,
+        allowed_recipients: Vec<Address>,
+        expires_at: u64,
+    ) -> Result<(), AegisError> {
+        let vault = load_vault(&env, vault_id)?;
+        vault.owner.require_auth();
+
+        let mut policy = load_policy(&env, vault_id, &agent)?;
+        let now = env.ledger().timestamp();
+        validate_policy(now, per_tx_cap, window_cap, window_seconds, expires_at)?;
+
+        // Reset rolling window only if the previous window has elapsed.
+        if now >= policy.window_start.saturating_add(policy.window_seconds) {
+            policy.window_start = now;
+            policy.window_spent = 0;
+        }
+
+        policy.per_tx_cap = per_tx_cap;
+        policy.window_cap = window_cap;
+        policy.window_seconds = window_seconds;
+        policy.allowed_recipients = allowed_recipients;
+        policy.expires_at = expires_at;
+        policy.revoked = false;
+
+        save_policy(&env, &policy);
+        bump_instance(&env);
+
+        events::emit_policy_updated(
+            &env,
+            vault_id,
+            &agent,
+            per_tx_cap,
+            window_cap,
+            window_seconds,
+            expires_at,
+        );
+        Ok(())
+    }
+
+    pub fn revoke_agent(env: Env, vault_id: u64, agent: Address) -> Result<(), AegisError> {
+        let vault = load_vault(&env, vault_id)?;
+        vault.owner.require_auth();
+
+        let mut policy = load_policy(&env, vault_id, &agent)?;
+        policy.revoked = true;
+        save_policy(&env, &policy);
+        bump_instance(&env);
+
+        let now = env.ledger().timestamp();
+        events::emit_revoked(&env, vault_id, &agent, now);
+        Ok(())
+    }
+
+    pub fn set_frozen(env: Env, vault_id: u64, frozen: bool) -> Result<(), AegisError> {
+        let mut vault = load_vault(&env, vault_id)?;
+        vault.owner.require_auth();
+
+        vault.frozen = frozen;
+        save_vault(&env, &vault);
+        bump_instance(&env);
+
+        events::emit_frozen(&env, vault_id, frozen);
+        Ok(())
+    }
+
+    pub fn agent_pay(
+        env: Env,
+        vault_id: u64,
+        agent: Address,
+        recipient: Address,
+        amount: i128,
+        task_hash: BytesN<32>,
+    ) -> Result<PaymentReceipt, AegisError> {
+        agent.require_auth();
+
+        // 1. Vault exists
+        let mut vault = load_vault(&env, vault_id)?;
+        // 2. Not frozen
+        if vault.frozen {
+            return Err(AegisError::VaultFrozen);
+        }
+        // 3. Agent policy exists
+        let mut policy = load_policy(&env, vault_id, &agent)?;
+        // 4. Not revoked
+        if policy.revoked {
+            return Err(AegisError::AgentRevoked);
+        }
+        // 5. Session not expired
+        let now = env.ledger().timestamp();
+        if now > policy.expires_at {
+            return Err(AegisError::SessionExpired);
+        }
+        // 6. Positive amount
+        if amount <= 0 {
+            return Err(AegisError::InvalidAmount);
+        }
+        // 7. Per-tx cap
+        if amount > policy.per_tx_cap {
+            return Err(AegisError::PerTxCapExceeded);
+        }
+        // 8. Recipient whitelist (empty = allow any)
+        if !policy.allowed_recipients.is_empty() && !policy.allowed_recipients.contains(&recipient)
+        {
+            return Err(AegisError::RecipientNotAllowed);
+        }
+        // 9. Replay protection
+        let receipt_key = DataKey::Receipt(vault_id, task_hash.clone());
+        if env.storage().persistent().has(&receipt_key) {
+            return Err(AegisError::TaskHashReplayed);
+        }
+        // 10. Rolling window cap
+        if now >= policy.window_start.saturating_add(policy.window_seconds) {
+            policy.window_start = now;
+            policy.window_spent = 0;
+        }
+        let next_window_spent = policy
+            .window_spent
+            .checked_add(amount)
+            .ok_or(AegisError::WindowCapExceeded)?;
+        if next_window_spent > policy.window_cap {
+            return Err(AegisError::WindowCapExceeded);
+        }
+        // 11. Vault balance
+        if vault.balance < amount {
+            return Err(AegisError::InsufficientBalance);
+        }
+
+        // Effects
+        vault.balance -= amount;
+        policy.window_spent = next_window_spent;
+        policy.total_spent = policy
+            .total_spent
+            .checked_add(amount)
+            .ok_or(AegisError::InvalidAmount)?;
+        policy.tx_count = policy.tx_count.saturating_add(1);
+
+        let receipt = PaymentReceipt {
+            vault_id,
+            agent: agent.clone(),
+            recipient: recipient.clone(),
+            token: vault.token.clone(),
+            amount,
+            task_hash,
+            timestamp: now,
+        };
+
+        save_vault(&env, &vault);
+        save_policy(&env, &policy);
+        env.storage().persistent().set(&receipt_key, &receipt);
+        env.storage()
+            .persistent()
+            .extend_ttl(&receipt_key, BUMP_THRESHOLD, BUMP_AMOUNT);
+        bump_instance(&env);
+
+        // Interaction
+        let token_client = token::Client::new(&env, &vault.token);
+        token_client.transfer(&env.current_contract_address(), &recipient, &amount);
+
+        events::emit_agent_pay(&env, vault_id, &agent, &receipt);
+        Ok(receipt)
+    }
+
+    pub fn get_vault(env: Env, vault_id: u64) -> Result<Vault, AegisError> {
+        load_vault(&env, vault_id)
+    }
+
+    pub fn get_agent_policy(
+        env: Env,
+        vault_id: u64,
+        agent: Address,
+    ) -> Result<AgentPolicy, AegisError> {
+        load_policy(&env, vault_id, &agent)
+    }
+
+    pub fn get_receipt(env: Env, vault_id: u64, task_hash: BytesN<32>) -> Option<PaymentReceipt> {
+        let key = DataKey::Receipt(vault_id, task_hash);
+        let receipt: Option<PaymentReceipt> = env.storage().persistent().get(&key);
+        if receipt.is_some() {
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+        }
+        receipt
+    }
+
+    pub fn get_owner_vaults(env: Env, owner: Address) -> Vec<u64> {
+        let key = DataKey::OwnerVaults(owner);
+        let vaults: Option<Vec<u64>> = env.storage().persistent().get(&key);
+        if let Some(list) = vaults {
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+            list
+        } else {
+            Vec::new(&env)
+        }
+    }
+}
+
+#[cfg(test)]
+mod test;
