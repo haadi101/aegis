@@ -6,7 +6,7 @@ Canonical reference for contributors and AI agents working in this monorepo.
 - **Contract & HTTP 402 Protocol Spec:** [docs/CONTRACT_SPEC.md](docs/CONTRACT_SPEC.md)
 - **Testnet Deployment Manifest (no secrets):** `deployments/testnet.json`
 - **Public Contract ID (Testnet):** [`CABBITMSHYN7FVXTQWDVDPRKILFHMAV3GDSTGGHRLI45UY73ALGGUCKH`](https://stellar.expert/explorer/testnet/contract/CABBITMSHYN7FVXTQWDVDPRKILFHMAV3GDSTGGHRLI45UY73ALGGUCKH)
-- **Live Demo URL:** `TBD_LIVE_URL`
+- **Live Demo URL:** [https://aegis-stellar-olive.vercel.app](https://aegis-stellar-olive.vercel.app)
 - **Verified QA Test Counts:** `cargo test` 11/11 · `@aegis/sdk` 12/12 · `@aegis/gateway` 3/3 · `@aegis/mcp-server` 1/1 · `scripts/verify-e2e.mjs` 15/15 (live Testnet)
 
 ## Repository Map

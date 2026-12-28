@@ -10,7 +10,7 @@ Aegis lets humans lock funds inside a **multi-vault Soroban smart contract** on 
 | **Vault Contract ID** | [`CABBITMSHYN7FVXTQWDVDPRKILFHMAV3GDSTGGHRLI45UY73ALGGUCKH`](https://stellar.expert/explorer/testnet/contract/CABBITMSHYN7FVXTQWDVDPRKILFHMAV3GDSTGGHRLI45UY73ALGGUCKH) |
 | **WASM Hash** | `50bcb7e9a4f70bb7c9b6ac3e771611fe41fbc6cd08386c9d62cd5f9cc88c494a` (`13,483` bytes) |
 | **Native XLM SAC** | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` |
-| **Live Demo** | `TBD_LIVE_URL` (local stack verified; pending hosted web deployment) |
+| **Live Demo** | [https://aegis-stellar-olive.vercel.app](https://aegis-stellar-olive.vercel.app) (Vercel Production — public, live HTTP 402 + 1-Click Testnet Sandbox) |
 | **Protocol** | `aegis-x402-v1` (HTTP 402 Payment Required) |
 | **Explorer** | [Stellar Expert (Testnet)](https://stellar.expert/explorer/testnet) |
 
@@ -189,7 +189,7 @@ All entries below were executed and verified against live **Stellar Testnet** RP
 | Live HTTP `402` → `agent_pay` → `200` (Web API) | Verified | `/api/paid/market-pulse` (1.0 XLM, ledger `6495041`, [tx](https://stellar.expert/explorer/testnet/tx/3d29fc95aca6c92a8cb22698e26a8bf7f02891e6f16d4f8c74912bc66c57e7da)) |
 | Automated Test Suites (`cargo` + `pnpm`) | Verified | `cargo test`: **11/11** · `@aegis/sdk`: **12/12** · `@aegis/gateway`: **3/3** · `@aegis/mcp-server`: **1/1** · `pnpm typecheck` & `pnpm build` (incl. `@aegis/web`): **0 errors** |
 | Secret-Leak Audit | Verified | `0` leaks across `75` tracked + untracked files |
-| Hosted Web Demo URL | Pending | `TBD_LIVE_URL` |
+| Hosted Web Demo URL | **PASS** | [https://aegis-stellar-olive.vercel.app](https://aegis-stellar-olive.vercel.app) (HTTP 200 `/`, `/api/health`, `/api/config`; HTTP 402 on all 3 paid endpoints) |
 
 ---
 
