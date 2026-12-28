@@ -1,0 +1,38 @@
+{
+  "name": "@aegis/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "HTTP 402 (x402) merchant gateway for Aegis on Stellar Soroban",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean --sourcemap --target node20 --external @aegis/sdk --external @stellar/stellar-sdk --external express --external cors",
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aegis/sdk": "workspace:*",
+    "@stellar/stellar-sdk": "^17.5.0",
+    "cors": "^2.8.6",
+    "express": "^4.22.3"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.14.0",
+    "tsup": "^8.5.1",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
+}
