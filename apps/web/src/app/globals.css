@@ -1,14 +1,16 @@
 @import "tailwindcss";
 
 @theme inline {
-  --color-canvas: #09090b;
-  --color-surface: #111113;
-  --color-surface-elevated: #161619;
-  --color-border-subtle: rgba(255, 255, 255, 0.08);
-  --color-border-strong: rgba(255, 255, 255, 0.14);
-  --color-ink-primary: #fafafa;
-  --color-ink-secondary: #a1a1aa;
-  --color-ink-tertiary: #71717a;
+  --color-canvas: #ffffff;
+  --color-sidebar: #fbfbfc;
+  --color-subtle: #f4f5f8;
+  --color-border: #eceef2;
+  --color-border-strong: #dfe3eb;
+  --color-ink: #18191f;
+  --color-ink-secondary: #5f6577;
+  --color-ink-muted: #8c92a4;
+  --color-indigo-brand: #5466f9;
+  --color-indigo-brand-hover: #4556e8;
 
   --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -20,24 +22,22 @@
 
 html,
 body {
-  background-color: #09090b;
-  color: #fafafa;
+  background-color: #ffffff;
+  color: #18191f;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Subtle top ambient light — barely perceptible, never neon */
-body {
-  background-image: radial-gradient(
-    ellipse 70% 35% at 50% -12%,
-    rgba(255, 255, 255, 0.045),
-    transparent 70%
-  );
-}
-
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.mercury-card {
+  background-color: #ffffff;
+  border: 1px solid #eceef2;
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
 }
 
 .clean-scroll::-webkit-scrollbar {
@@ -50,15 +50,14 @@ body {
 }
 
 .clean-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: #dfe3eb;
   border-radius: 9999px;
 }
 
 .clean-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: #c7cddb;
 }
 
-/* Remove number input spinners for clean financial fields */
 input[type="number"]::-webkit-inner-spin-button,
 input[type="number"]::-webkit-outer-spin-button {
   -webkit-appearance: none;

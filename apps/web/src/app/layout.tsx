@@ -19,7 +19,7 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "Aegis — Policy-Enforced Smart Vaults for AI Agents",
   description:
-    "On-chain financial guardrails and autonomous HTTP 402 (x402) payment rails for AI agents on Stellar Soroban.",
+    "Institutional smart vaults, delegated session keys, and verified HTTP 402 payment rails for autonomous AI agents on Stellar Soroban.",
 };
 
 export default function RootLayout({
@@ -28,8 +28,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} dark`}>
-      <body className="min-h-screen bg-[#09090B] font-sans text-[#FAFAFA] antialiased selection:bg-white/15 selection:text-white">
+    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
+      <body className="min-h-screen bg-white font-sans text-[#18191F] antialiased selection:bg-[#5466F9]/15 selection:text-[#18191F]">
         {children}
       </body>
     </html>
