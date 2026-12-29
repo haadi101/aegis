@@ -32,6 +32,7 @@ import {
   generateTaskHash,
   keypairSigner,
   type AgentPolicy,
+  type PaymentProposal,
   type TxSigner,
   type Vault,
   type X402Challenge,
@@ -53,6 +54,7 @@ import { AnimatedBalance } from "./AnimatedNumber";
 import { BalanceChart, type BalancePoint } from "./BalanceChart";
 import { OwnerPolicyPanel } from "./OwnerPolicyPanel";
 import { AgentConsolePanel } from "./AgentConsolePanel";
+import { ApprovalQueuePanel } from "./ApprovalQueuePanel";
 import { AuditLogPanel } from "./AuditLogPanel";
 import type {
   AttackAttempt,
@@ -132,6 +134,17 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
   const [unlockedPayload, setUnlockedPayload] = useState<UnlockedPayload | null>(null);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [attackAttempts, setAttackAttempts] = useState<AttackAttempt[]>([]);
+  const [proposals, setProposals] = useState<PaymentProposal[]>([]);
+  const [pendingProposalCount, setPendingProposalCount] = useState<number>(0);
+  const [isRefreshingProposals, setIsRefreshingProposals] = useState(false);
+  const [pendingEscalation, setPendingEscalation] = useState<{
+    endpoint: PaidEndpointSpec;
+    challenge: X402Challenge;
+    reqUrl: string;
+  } | null>(null);
+  const challengeByTaskHashRef = useRef<
+    Map<string, { endpoint: PaidEndpointSpec; challenge: X402Challenge; reqUrl: string }>
+  >(new Map());
 
   useEffect(() => {
     const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
@@ -244,6 +257,38 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     throw new Error("No delegated agent key loaded.");
   }, []);
 
+  const refreshProposals = useCallback(
+    async (
+      overrideVaultId?: bigint,
+      overrideAgent?: string,
+      overrideClient?: AegisWebClient
+    ) => {
+      const c = overrideClient ?? client;
+      const vid = overrideVaultId ?? vault?.id;
+      const ag = overrideAgent ?? agentAddress;
+      if (!c || vid === undefined) return;
+      setIsRefreshingProposals(true);
+      try {
+        const ids = await c.getVaultProposals(vid);
+        const fetched = await Promise.all(ids.map((id) => c.getProposal(id)));
+        const valid = fetched
+          .filter((p): p is PaymentProposal => p !== null)
+          .sort((a, b) => Number(b.id - a.id));
+        setProposals(valid);
+        if (ag) {
+          const count = await c.getPendingProposalCount(vid, ag);
+          setPendingProposalCount(count);
+        }
+      } catch (err) {
+        const decoded = decodeContractError(err);
+        showToast("error", `Proposal sync failed: ${decoded.message}`);
+      } finally {
+        setIsRefreshingProposals(false);
+      }
+    },
+    [client, vault?.id, agentAddress, showToast]
+  );
+
   const refreshOnChainState = useCallback(
     async (
       overrideVaultId?: bigint,
@@ -288,6 +333,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     setTraceSteps([]);
     setAuditEntries([]);
     setAttackAttempts([]);
+    setProposals([]);
+    setPendingProposalCount(0);
+    setPendingEscalation(null);
+    challengeByTaskHashRef.current.clear();
     setLastTaskHash(null);
 
     const steps: InitStep[] = [
@@ -761,6 +810,8 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       const s2 = makeId("t2");
       const s3 = makeId("t3");
       const s4 = makeId("t4");
+      let activeChallenge: X402Challenge | null = null;
+      setPendingEscalation(null);
 
       try {
         pushTrace({
@@ -777,6 +828,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         if (challengeRes.status !== 402) {
           throw new Error(challengeBody.error || `Expected HTTP 402 challenge, got ${challengeRes.status}`);
         }
+        activeChallenge = challengeBody;
 
         updateTrace(s1, {
           status: "ok",
@@ -925,7 +977,19 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           detail: `${endpoint.path} · ${decoded.message}`,
         });
 
-        showToast("error", failTitle);
+        if (activeChallenge && (decoded.code === 7 || decoded.code === 9)) {
+          setPendingEscalation({
+            endpoint,
+            challenge: activeChallenge,
+            reqUrl,
+          });
+          showToast(
+            "info",
+            `${decoded.name} (#${decoded.code}): escalate via propose_payment for owner approval`
+          );
+        } else {
+          showToast("error", failTitle);
+        }
         setBusyAction(null);
       }
     },
@@ -1190,6 +1254,219 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     [runAdversarialAttack, showToast]
   );
 
+  // ---- Tier 2 Human-in-the-Loop Escalation Handlers ----
+  const handleEscalateProposal = useCallback(async () => {
+    if (!client || !vault || !agentAddress || !pendingEscalation) return;
+    const { endpoint, challenge, reqUrl } = pendingEscalation;
+    setBusyAction("propose");
+    const stepId = makeId("prop");
+    try {
+      pushTrace({
+        id: stepId,
+        phase: "SIGN",
+        title: `Queueing Tier 2 proposal (propose_payment · ${challenge.amountFormatted})`,
+        status: "active",
+        detail: "Agent proposing payment on-chain. Zero funds move until owner approves.",
+      });
+      const res = await client.proposePayment(
+        vault.id,
+        agentAddress,
+        challenge.recipient,
+        BigInt(challenge.amount),
+        challenge.taskHash,
+        getAgentSigner()
+      );
+      challengeByTaskHashRef.current.set(challenge.taskHash.toLowerCase(), {
+        endpoint,
+        challenge,
+        reqUrl,
+      });
+      updateTrace(stepId, {
+        status: "ok",
+        title: `Proposal #${res.returnValue?.id.toString() ?? "?"} queued on Stellar Testnet (Ledger #${res.ledger})`,
+        detail: "0.00 XLM moved. Verify full recipient & amount in Owner Approval Queue before approving.",
+        txHash: res.txHash,
+      });
+      appendAudit({
+        badge: "POLICY",
+        actor: "agent",
+        action: `Proposed #${res.returnValue?.id.toString() ?? "?"}: ${endpoint.title}`,
+        amountXlm: `${challenge.amountFormatted}`,
+        detail: `Tier 2 escalation queued via propose_payment (0.00 XLM moved)`,
+        txHash: res.txHash,
+        taskHash: challenge.taskHash,
+      });
+      setPendingEscalation(null);
+      showToast("ok", `Proposal #${res.returnValue?.id.toString() ?? "?"} queued for owner approval`);
+      setBusyAction(null);
+      await refreshProposals();
+    } catch (err) {
+      const decoded = decodeContractError(err);
+      updateTrace(stepId, {
+        status: "error",
+        title: `Proposal rejected: ${decoded.name}`,
+        detail: decoded.message,
+      });
+      showToast("error", `${decoded.name}: ${decoded.message}`);
+      setBusyAction(null);
+    }
+  }, [client, vault, agentAddress, pendingEscalation, getAgentSigner, pushTrace, updateTrace, appendAudit, refreshProposals, showToast]);
+
+  const handleApproveProposal = useCallback(
+    async (proposalId: bigint) => {
+      if (!client || !vault || !ownerAddress) return;
+      setBusyAction(`approve:${proposalId.toString()}`);
+      const stepId = makeId("app");
+      try {
+        // Always re-read exact proposal straight from Soroban RPC before signing
+        const freshProposal = await client.getProposal(proposalId);
+        if (!freshProposal) {
+          throw new Error("Proposal not found on-chain");
+        }
+        pushTrace({
+          id: stepId,
+          phase: "SIGN",
+          title: `Owner approving Proposal #${proposalId.toString()} (${stroopsToXlm(freshProposal.amount, 2)} XLM)`,
+          status: "active",
+          detail: `Re-checking vault & policy invariants on-chain for ${freshProposal.recipient}…`,
+        });
+        const approveRes = await client.approvePayment(
+          vault.id,
+          ownerAddress,
+          proposalId,
+          getOwnerSigner()
+        );
+        updateTrace(stepId, {
+          status: "ok",
+          title: `Proposal #${proposalId.toString()} approved & settled (Ledger #${approveRes.ledger})`,
+          detail: `Settled ${stroopsToXlm(freshProposal.amount, 2)} XLM via owner co-sign (window_spent preserved).`,
+          txHash: approveRes.txHash,
+        });
+
+        const fmt = `-${stroopsToXlm(freshProposal.amount, 2)} XLM`;
+        const optimisticBal =
+          vault.balance > freshProposal.amount ? vault.balance - freshProposal.amount : 0n;
+        setVault((prev) => (prev ? { ...prev, balance: optimisticBal } : prev));
+        setPolicy((prev) =>
+          prev
+            ? {
+                ...prev,
+                totalSpent: prev.totalSpent + freshProposal.amount,
+                txCount: prev.txCount + 1,
+              }
+            : prev
+        );
+        pushBalancePoint(shortTime(), optimisticBal, fmt);
+        setLastTaskHash(freshProposal.taskHash);
+
+        appendAudit({
+          badge: "VERIFIED",
+          actor: "owner",
+          action: `Approved Proposal #${proposalId.toString()}`,
+          amountXlm: fmt,
+          detail: `Owner co-sign settled on ledger #${approveRes.ledger}`,
+          txHash: approveRes.txHash,
+          taskHash: freshProposal.taskHash,
+        });
+
+        // If this proposal came from an active HTTP 402 challenge, retry the paid endpoint!
+        const ctx = challengeByTaskHashRef.current.get(freshProposal.taskHash.toLowerCase());
+        if (ctx) {
+          const verifyStep = makeId("apv-ver");
+          pushTrace({
+            id: verifyStep,
+            phase: "VERIFY",
+            title: `Retrying ${ctx.endpoint.path} with proposal_approved tx`,
+            status: "active",
+            detail: "Server verifying proposal_approved ContractEvent and get_receipt…",
+          });
+          const verifyRes = await fetch(ctx.reqUrl, {
+            cache: "no-store",
+            headers: {
+              "X-Aegis-Tx-Hash": approveRes.txHash,
+              "X-Aegis-Vault-Id": vault.id.toString(),
+              "X-Aegis-Task-Hash": ctx.challenge.taskHash,
+              "X-Aegis-Challenge": ctx.challenge.challengeToken,
+            },
+          });
+          const verifyBody = (await verifyRes.json()) as {
+            error?: string;
+            endpoint: string;
+            data: Record<string, unknown>;
+            verification: UnlockedPayload["verification"];
+          };
+          if (!verifyRes.ok) {
+            updateTrace(verifyStep, {
+              status: "error",
+              title: `HTTP ${verifyRes.status} verification failed`,
+              detail: verifyBody.error || "Verification rejected",
+            });
+          } else {
+            updateTrace(verifyStep, {
+              status: "ok",
+              title: `HTTP 200 OK · ${ctx.endpoint.title} unlocked`,
+              detail: `Verified proposal_approved settlement for ${verifyBody.verification.amountFormatted}`,
+              txHash: approveRes.txHash,
+            });
+            setUnlockedPayload({
+              endpoint: ctx.endpoint.path,
+              title: ctx.endpoint.title,
+              data: verifyBody.data,
+              verification: verifyBody.verification,
+            });
+            showToast("ok", `Proposal #${proposalId.toString()} approved & ${ctx.endpoint.title} unlocked`);
+          }
+          challengeByTaskHashRef.current.delete(freshProposal.taskHash.toLowerCase());
+        } else {
+          showToast("ok", `Proposal #${proposalId.toString()} approved & settled`);
+        }
+
+        setBusyAction(null);
+        void refreshProposals();
+        void refreshOnChainState();
+      } catch (err) {
+        const decoded = decodeContractError(err);
+        pushTrace({
+          id: makeId("app-err"),
+          phase: "REJECT",
+          title: `Approval blocked · Error(Contract, #${decoded.code ?? "?"}) ${decoded.name}`,
+          status: "error",
+          detail: decoded.message,
+        });
+        showToast("error", `Approval blocked: ${decoded.name} (#${decoded.code ?? "?"})`);
+        setBusyAction(null);
+        void refreshProposals();
+      }
+    },
+    [client, vault, ownerAddress, getOwnerSigner, pushTrace, updateTrace, pushBalancePoint, appendAudit, refreshProposals, refreshOnChainState, showToast]
+  );
+
+  const handleRejectProposal = useCallback(
+    async (proposalId: bigint) => {
+      if (!client || !vault || !ownerAddress) return;
+      setBusyAction(`reject:${proposalId.toString()}`);
+      try {
+        const res = await client.rejectPayment(vault.id, ownerAddress, proposalId, getOwnerSigner());
+        appendAudit({
+          badge: "REJECTED",
+          actor: "owner",
+          action: `Rejected Proposal #${proposalId.toString()}`,
+          amountXlm: "0.00 XLM",
+          detail: `Owner rejected proposal on ledger #${res.ledger} (0.00 XLM moved)`,
+          txHash: res.txHash,
+        });
+        showToast("info", `Proposal #${proposalId.toString()} rejected (0.00 XLM moved)`);
+        setBusyAction(null);
+        void refreshProposals();
+      } catch (err) {
+        const decoded = decodeContractError(err);
+        showToast("error", `Reject failed: ${decoded.name}`);
+        setBusyAction(null);
+      }
+    },
+    [client, vault, ownerAddress, getOwnerSigner, appendAudit, refreshProposals, showToast]
+  );
+
   const handleResetToOnboarding = () => {
     setVault(null);
     setPolicy(null);
@@ -1198,6 +1475,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     setTraceSteps([]);
     setUnlockedPayload(null);
     setAttackAttempts([]);
+    setProposals([]);
+    setPendingProposalCount(0);
+    setPendingEscalation(null);
+    challengeByTaskHashRef.current.clear();
     setBalanceHistory([]);
   };
 
@@ -1895,8 +2176,26 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                   attackAttempts={attackAttempts}
                   merchantAddress={merchantAddress}
                   contractId={activeContractId}
+                  pendingEscalation={pendingEscalation}
+                  onEscalateProposal={handleEscalateProposal}
                   onClearTrace={() => setTraceSteps([])}
                 />
+
+                {/* Tier 2 Owner Approval Queue (always visible on Home when proposals exist) */}
+                {proposals.length > 0 && (
+                  <ApprovalQueuePanel
+                    proposals={proposals}
+                    pendingCount={pendingProposalCount}
+                    walletMode={walletMode}
+                    isFrozen={vault.frozen}
+                    busyAction={busyAction}
+                    isRefreshing={isRefreshingProposals}
+                    explorerBaseUrl={config.explorerBaseUrl}
+                    onRefresh={() => void refreshProposals()}
+                    onApprove={(id) => void handleApproveProposal(id)}
+                    onReject={(id) => void handleRejectProposal(id)}
+                  />
+                )}
 
                 {/* Row 3: Money Movement */}
                 <AuditLogPanel
@@ -1913,7 +2212,22 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.25, ease: EASE }}
+                className="space-y-5"
               >
+                {(proposals.length > 0 || pendingEscalation !== null) && (
+                  <ApprovalQueuePanel
+                    proposals={proposals}
+                    pendingCount={pendingProposalCount}
+                    walletMode={walletMode}
+                    isFrozen={vault.frozen}
+                    busyAction={busyAction}
+                    isRefreshing={isRefreshingProposals}
+                    explorerBaseUrl={config.explorerBaseUrl}
+                    onRefresh={() => void refreshProposals()}
+                    onApprove={(id) => void handleApproveProposal(id)}
+                    onReject={(id) => void handleRejectProposal(id)}
+                  />
+                )}
                 <AgentConsolePanel
                   mode="x402"
                   walletMode={walletMode}
@@ -1933,6 +2247,8 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                   attackAttempts={attackAttempts}
                   merchantAddress={merchantAddress}
                   contractId={activeContractId}
+                  pendingEscalation={pendingEscalation}
+                  onEscalateProposal={handleEscalateProposal}
                   onClearTrace={() => setTraceSteps([])}
                 />
               </motion.div>
@@ -1965,6 +2281,8 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                   attackAttempts={attackAttempts}
                   merchantAddress={merchantAddress}
                   contractId={activeContractId}
+                  pendingEscalation={pendingEscalation}
+                  onEscalateProposal={handleEscalateProposal}
                   onClearTrace={() => setTraceSteps([])}
                 />
               </motion.div>
@@ -1977,7 +2295,20 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.25, ease: EASE }}
+                className="space-y-5"
               >
+                <ApprovalQueuePanel
+                  proposals={proposals}
+                  pendingCount={pendingProposalCount}
+                  walletMode={walletMode}
+                  isFrozen={vault.frozen}
+                  busyAction={busyAction}
+                  isRefreshing={isRefreshingProposals}
+                  explorerBaseUrl={config.explorerBaseUrl}
+                  onRefresh={() => void refreshProposals()}
+                  onApprove={(id) => void handleApproveProposal(id)}
+                  onReject={(id) => void handleRejectProposal(id)}
+                />
                 <OwnerPolicyPanel
                   vault={vault}
                   policy={policy}

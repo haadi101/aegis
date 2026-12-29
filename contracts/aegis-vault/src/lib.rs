@@ -7,7 +7,10 @@ pub mod types;
 use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, Vec};
 
 pub use errors::AegisError;
-pub use types::{AgentPolicy, DataKey, PaymentReceipt, Vault, BUMP_AMOUNT, BUMP_THRESHOLD};
+pub use types::{
+    AgentPolicy, DataKey, PaymentProposal, PaymentReceipt, ProposalStatus, Vault, BUMP_AMOUNT,
+    BUMP_THRESHOLD, MAX_PENDING_PROPOSALS,
+};
 
 #[contract]
 pub struct AegisVault;
@@ -55,6 +58,40 @@ fn load_policy(env: &Env, vault_id: u64, agent: &Address) -> Result<AgentPolicy,
 fn save_policy(env: &Env, policy: &AgentPolicy) {
     let key = DataKey::AgentPolicy(policy.vault_id, policy.agent.clone());
     env.storage().persistent().set(&key, policy);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+}
+
+fn load_proposal(env: &Env, proposal_id: u64) -> Result<PaymentProposal, AegisError> {
+    let key = DataKey::Proposal(proposal_id);
+    let proposal: PaymentProposal = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .ok_or(AegisError::ProposalNotFound)?;
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+    Ok(proposal)
+}
+
+fn save_proposal(env: &Env, proposal: &PaymentProposal) {
+    let key = DataKey::Proposal(proposal.id);
+    env.storage().persistent().set(&key, proposal);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+}
+
+fn read_pending_count(env: &Env, vault_id: u64, agent: &Address) -> u32 {
+    let key = DataKey::PendingProposalCount(vault_id, agent.clone());
+    env.storage().persistent().get(&key).unwrap_or(0u32)
+}
+
+fn write_pending_count(env: &Env, vault_id: u64, agent: &Address, count: u32) {
+    let key = DataKey::PendingProposalCount(vault_id, agent.clone());
+    env.storage().persistent().set(&key, &count);
     env.storage()
         .persistent()
         .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
@@ -425,6 +462,274 @@ impl AegisVault {
 
         events::emit_agent_pay(&env, vault_id, &agent, &receipt);
         Ok(receipt)
+    }
+
+    /// Tier 2 Escalation: queue an on-chain payment proposal requiring explicit owner co-sign.
+    /// Zero funds move until `approve_payment` is called by `vault.owner`.
+    pub fn propose_payment(
+        env: Env,
+        vault_id: u64,
+        agent: Address,
+        recipient: Address,
+        amount: i128,
+        task_hash: BytesN<32>,
+    ) -> Result<PaymentProposal, AegisError> {
+        agent.require_auth();
+
+        // 1. Vault exists & not frozen
+        let vault = load_vault(&env, vault_id)?;
+        if vault.frozen {
+            return Err(AegisError::VaultFrozen);
+        }
+        // 2. Agent policy exists, not revoked, not expired
+        let policy = load_policy(&env, vault_id, &agent)?;
+        if policy.revoked {
+            return Err(AegisError::AgentRevoked);
+        }
+        let now = env.ledger().timestamp();
+        if now > policy.expires_at {
+            return Err(AegisError::SessionExpired);
+        }
+        // 3. Valid amount
+        if amount <= 0 {
+            return Err(AegisError::InvalidAmount);
+        }
+        // 4. Disallow self-payment & enforce whitelist
+        if recipient == env.current_contract_address() {
+            return Err(AegisError::RecipientNotAllowed);
+        }
+        if !policy.allowed_recipients.is_empty() && !policy.allowed_recipients.contains(&recipient)
+        {
+            return Err(AegisError::RecipientNotAllowed);
+        }
+        // 5. Strict cross-path task_hash uniqueness (no settled receipt and no active pending proposal)
+        let receipt_key = DataKey::Receipt(vault_id, task_hash.clone());
+        let pending_hash_key = DataKey::PendingTaskHash(vault_id, task_hash.clone());
+        if env.storage().persistent().has(&receipt_key)
+            || env.storage().persistent().has(&pending_hash_key)
+        {
+            return Err(AegisError::TaskHashReplayed);
+        }
+        // 6. Anti-spam pending proposal limit per (vault_id, agent)
+        let pending_count = read_pending_count(&env, vault_id, &agent);
+        if pending_count >= MAX_PENDING_PROPOSALS {
+            return Err(AegisError::TooManyPendingProposals);
+        }
+        // 7. Vault balance check
+        if vault.balance < amount {
+            return Err(AegisError::InsufficientBalance);
+        }
+
+        let next_id: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::NextProposalId)
+            .unwrap_or(1u64);
+        env.storage()
+            .instance()
+            .set(&DataKey::NextProposalId, &(next_id + 1));
+
+        let proposal = PaymentProposal {
+            id: next_id,
+            vault_id,
+            agent: agent.clone(),
+            recipient,
+            token: vault.token,
+            amount,
+            task_hash,
+            status: ProposalStatus::Pending,
+            created_at: now,
+            resolved_at: 0,
+        };
+
+        save_proposal(&env, &proposal);
+        env.storage()
+            .persistent()
+            .set(&pending_hash_key, &proposal.id);
+        env.storage()
+            .persistent()
+            .extend_ttl(&pending_hash_key, BUMP_THRESHOLD, BUMP_AMOUNT);
+        write_pending_count(&env, vault_id, &agent, pending_count.saturating_add(1));
+
+        let vp_key = DataKey::VaultProposals(vault_id);
+        let mut vault_proposals: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&vp_key)
+            .unwrap_or_else(|| Vec::new(&env));
+        vault_proposals.push_back(proposal.id);
+        env.storage().persistent().set(&vp_key, &vault_proposals);
+        env.storage()
+            .persistent()
+            .extend_ttl(&vp_key, BUMP_THRESHOLD, BUMP_AMOUNT);
+        bump_instance(&env);
+
+        events::emit_proposal_created(&env, vault_id, &agent, &proposal);
+        Ok(proposal)
+    }
+
+    /// Owner approves and settles a pending proposal.
+    /// Intentionally overrides `per_tx_cap` and `window_cap` via explicit `vault.owner.require_auth()`
+    /// while re-checking frozen, revoked, expired, whitelist, self-payment, replay, and balance invariants.
+    /// Leaves `policy.window_spent` untouched for autonomous Tier 1 caps; increments `total_spent` and `tx_count`.
+    pub fn approve_payment(
+        env: Env,
+        vault_id: u64,
+        proposal_id: u64,
+    ) -> Result<PaymentReceipt, AegisError> {
+        let mut vault = load_vault(&env, vault_id)?;
+        vault.owner.require_auth();
+
+        let mut proposal = load_proposal(&env, proposal_id)?;
+        if proposal.vault_id != vault_id {
+            return Err(AegisError::ProposalNotFound);
+        }
+        if proposal.status != ProposalStatus::Pending {
+            return Err(AegisError::ProposalNotPending);
+        }
+
+        // Re-check ALL safety invariants at approval time
+        if vault.frozen {
+            return Err(AegisError::VaultFrozen);
+        }
+        let mut policy = load_policy(&env, vault_id, &proposal.agent)?;
+        if policy.revoked {
+            return Err(AegisError::AgentRevoked);
+        }
+        let now = env.ledger().timestamp();
+        if now > policy.expires_at {
+            return Err(AegisError::SessionExpired);
+        }
+        if proposal.amount <= 0 {
+            return Err(AegisError::InvalidAmount);
+        }
+        if proposal.recipient == env.current_contract_address() {
+            return Err(AegisError::RecipientNotAllowed);
+        }
+        if !policy.allowed_recipients.is_empty()
+            && !policy.allowed_recipients.contains(&proposal.recipient)
+        {
+            return Err(AegisError::RecipientNotAllowed);
+        }
+        let receipt_key = DataKey::Receipt(vault_id, proposal.task_hash.clone());
+        if env.storage().persistent().has(&receipt_key) {
+            return Err(AegisError::TaskHashReplayed);
+        }
+        if vault.balance < proposal.amount {
+            return Err(AegisError::InsufficientBalance);
+        }
+
+        // Effects
+        vault.balance -= proposal.amount;
+        policy.total_spent = policy
+            .total_spent
+            .checked_add(proposal.amount)
+            .ok_or(AegisError::InvalidAmount)?;
+        policy.tx_count = policy.tx_count.saturating_add(1);
+
+        proposal.status = ProposalStatus::Approved;
+        proposal.resolved_at = now;
+
+        let receipt = PaymentReceipt {
+            vault_id,
+            agent: proposal.agent.clone(),
+            recipient: proposal.recipient.clone(),
+            token: vault.token.clone(),
+            amount: proposal.amount,
+            task_hash: proposal.task_hash.clone(),
+            timestamp: now,
+        };
+
+        save_vault(&env, &vault);
+        save_policy(&env, &policy);
+        save_proposal(&env, &proposal);
+        env.storage().persistent().set(&receipt_key, &receipt);
+        env.storage()
+            .persistent()
+            .extend_ttl(&receipt_key, BUMP_THRESHOLD, BUMP_AMOUNT);
+
+        let pending_hash_key = DataKey::PendingTaskHash(vault_id, proposal.task_hash.clone());
+        env.storage().persistent().remove(&pending_hash_key);
+        let pending_count = read_pending_count(&env, vault_id, &proposal.agent);
+        write_pending_count(
+            &env,
+            vault_id,
+            &proposal.agent,
+            pending_count.saturating_sub(1),
+        );
+        bump_instance(&env);
+
+        // Interaction
+        let token_client = token::Client::new(&env, &vault.token);
+        token_client.transfer(
+            &env.current_contract_address(),
+            &proposal.recipient,
+            &proposal.amount,
+        );
+
+        events::emit_proposal_approved(&env, vault_id, &proposal.agent, &receipt);
+        Ok(receipt)
+    }
+
+    /// Owner rejects a pending proposal. Zero funds move and pending count decrements.
+    pub fn reject_payment(env: Env, vault_id: u64, proposal_id: u64) -> Result<(), AegisError> {
+        let vault = load_vault(&env, vault_id)?;
+        vault.owner.require_auth();
+
+        let mut proposal = load_proposal(&env, proposal_id)?;
+        if proposal.vault_id != vault_id {
+            return Err(AegisError::ProposalNotFound);
+        }
+        if proposal.status != ProposalStatus::Pending {
+            return Err(AegisError::ProposalNotPending);
+        }
+
+        let now = env.ledger().timestamp();
+        proposal.status = ProposalStatus::Rejected;
+        proposal.resolved_at = now;
+        save_proposal(&env, &proposal);
+
+        let pending_hash_key = DataKey::PendingTaskHash(vault_id, proposal.task_hash.clone());
+        env.storage().persistent().remove(&pending_hash_key);
+        let pending_count = read_pending_count(&env, vault_id, &proposal.agent);
+        write_pending_count(
+            &env,
+            vault_id,
+            &proposal.agent,
+            pending_count.saturating_sub(1),
+        );
+        bump_instance(&env);
+
+        events::emit_proposal_rejected(&env, vault_id, proposal_id, &proposal.agent);
+        Ok(())
+    }
+
+    pub fn get_proposal(env: Env, proposal_id: u64) -> Option<PaymentProposal> {
+        let key = DataKey::Proposal(proposal_id);
+        let proposal: Option<PaymentProposal> = env.storage().persistent().get(&key);
+        if proposal.is_some() {
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+        }
+        proposal
+    }
+
+    pub fn get_vault_proposals(env: Env, vault_id: u64) -> Vec<u64> {
+        let key = DataKey::VaultProposals(vault_id);
+        let list: Option<Vec<u64>> = env.storage().persistent().get(&key);
+        if let Some(proposals) = list {
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+            proposals
+        } else {
+            Vec::new(&env)
+        }
+    }
+
+    pub fn get_pending_proposal_count(env: Env, vault_id: u64, agent: Address) -> u32 {
+        read_pending_count(&env, vault_id, &agent)
     }
 
     pub fn get_vault(env: Env, vault_id: u64) -> Result<Vault, AegisError> {

@@ -45,6 +45,55 @@ export interface PaymentReceipt {
   timestamp: number;
 }
 
+export type ProposalStatus = "Pending" | "Approved" | "Rejected";
+
+export interface PaymentProposal {
+  id: bigint;
+  vaultId: bigint;
+  agent: string;
+  recipient: string;
+  token: string;
+  amount: bigint;
+  taskHash: string;
+  status: ProposalStatus;
+  createdAt: number;
+  resolvedAt: number;
+}
+
+function parseProposal(raw: unknown): PaymentProposal | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const rawStatus = obj.status;
+  let status: ProposalStatus = "Pending";
+  if (rawStatus === 1 || rawStatus === 1n || rawStatus === "Approved") {
+    status = "Approved";
+  } else if (rawStatus === 2 || rawStatus === 2n || rawStatus === "Rejected") {
+    status = "Rejected";
+  } else if (Array.isArray(rawStatus) && typeof rawStatus[0] === "string") {
+    if (rawStatus[0] === "Approved") status = "Approved";
+    else if (rawStatus[0] === "Rejected") status = "Rejected";
+  }
+  const rawHash = obj.task_hash;
+  const taskHash =
+    rawHash instanceof Uint8Array
+      ? bytesToHex(rawHash)
+      : Array.isArray(rawHash)
+        ? bytesToHex(Uint8Array.from(rawHash as number[]))
+        : String(rawHash ?? "").toLowerCase();
+  return {
+    id: BigInt(String(obj.id ?? "0")),
+    vaultId: BigInt(String(obj.vault_id ?? "0")),
+    agent: String(obj.agent ?? ""),
+    recipient: String(obj.recipient ?? ""),
+    token: String(obj.token ?? ""),
+    amount: BigInt(String(obj.amount ?? "0")),
+    taskHash,
+    status,
+    createdAt: Number(obj.created_at ?? 0),
+    resolvedAt: Number(obj.resolved_at ?? 0),
+  };
+}
+
 export interface DecodedContractError {
   code: number | null;
   name: string;
@@ -548,5 +597,68 @@ export class AegisWebClient {
     } catch (err) {
       return { ok: false, error: decodeContractError(err) };
     }
+  }
+
+  async getProposal(proposalId: bigint | number): Promise<PaymentProposal | null> {
+    const raw = await this.simulateRead("get_proposal", [encodeU64(proposalId)]);
+    return parseProposal(raw);
+  }
+
+  async getVaultProposals(vaultId: bigint | number): Promise<bigint[]> {
+    const raw = await this.simulateRead("get_vault_proposals", [encodeU64(vaultId)]);
+    if (!Array.isArray(raw)) return [];
+    return raw.map((id) => BigInt(String(id)));
+  }
+
+  async getPendingProposalCount(vaultId: bigint | number, agent: string): Promise<number> {
+    const raw = await this.simulateRead("get_pending_proposal_count", [
+      encodeU64(vaultId),
+      encodeAddress(agent),
+    ]);
+    return Number(raw ?? 0);
+  }
+
+  async proposePayment(
+    vaultId: bigint | number,
+    agent: string,
+    recipient: string,
+    amount: bigint,
+    taskHash: string,
+    signer: TxSigner
+  ): Promise<TxResult<PaymentProposal | null>> {
+    const res = await this.invoke(agent, signer, "propose_payment", [
+      encodeU64(vaultId),
+      encodeAddress(agent),
+      encodeAddress(recipient),
+      encodeI128(amount),
+      encodeBytes32(taskHash),
+    ]);
+    return { ...res, returnValue: parseProposal(res.returnValue) };
+  }
+
+  async approvePayment(
+    vaultId: bigint | number,
+    owner: string,
+    proposalId: bigint | number,
+    signer: TxSigner
+  ): Promise<TxResult<PaymentReceipt | null>> {
+    const res = await this.invoke(owner, signer, "approve_payment", [
+      encodeU64(vaultId),
+      encodeU64(proposalId),
+    ]);
+    return { ...res, returnValue: parseReceipt(res.returnValue) };
+  }
+
+  async rejectPayment(
+    vaultId: bigint | number,
+    owner: string,
+    proposalId: bigint | number,
+    signer: TxSigner
+  ): Promise<TxResult<void>> {
+    const res = await this.invoke(owner, signer, "reject_payment", [
+      encodeU64(vaultId),
+      encodeU64(proposalId),
+    ]);
+    return { ...res, returnValue: undefined };
   }
 }

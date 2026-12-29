@@ -107,6 +107,15 @@ export const PAID_ENDPOINTS: readonly PaidEndpoint[] = [
     description:
       "Live XLM/USDC orderbook & liquidity snapshot from Horizon",
   },
+  {
+    path: "/api/paid/deep-audit",
+    priceXlm: "4.5",
+    amountStroops: "45000000",
+    amountFormatted: "4.5 XLM",
+    title: "Deep Soroban & Policy Audit",
+    description:
+      "Above-cap live Soroban ledger, WASM hash & contract inspection report (Tier 2 owner approval demo)",
+  },
 ] as const;
 
 export const PAID_ENDPOINT_MAP: Readonly<Record<string, PaidEndpoint>> =
@@ -190,5 +199,24 @@ export const CONTRACT_ERRORS: Readonly<Record<number, ContractErrorSpec>> = {
     title: "Invalid Policy Parameters",
     message:
       "Policy requires per_tx_cap > 0, window_cap >= per_tx_cap, window_seconds > 0, and expires_at in the future.",
+  },
+  13: {
+    code: 13,
+    name: "TooManyPendingProposals",
+    title: "Too Many Pending Proposals",
+    message:
+      "Agent already has 5 pending proposals awaiting owner review. Approve or reject one first.",
+  },
+  14: {
+    code: 14,
+    name: "ProposalNotFound",
+    title: "Proposal Not Found",
+    message: "Proposal ID does not exist on this vault.",
+  },
+  15: {
+    code: 15,
+    name: "ProposalNotPending",
+    title: "Proposal Already Resolved",
+    message: "This proposal has already been approved or rejected.",
   },
 } as const;

@@ -221,7 +221,7 @@ async function buildLivePayload(
     };
   }
 
-  if (endpointId === "contract-risk") {
+  if (endpointId === "contract-risk" || endpointId === "deep-audit") {
     const requested = targetContractId?.trim() || "";
     const inspectedContract = /^C[A-Z2-7]{55}$/.test(requested)
       ? requested
@@ -252,7 +252,8 @@ async function buildLivePayload(
     }
 
     return {
-      feed: "contract-risk",
+      feed: endpointId,
+      tier: endpointId === "deep-audit" ? "TIER_2_OWNER_APPROVED" : "TIER_1_AUTONOMOUS",
       source: rpcError ? "partial" : "live",
       generatedAt,
       network: config.network,
@@ -344,7 +345,7 @@ function extractContractEvents(txRes: unknown): xdr.ContractEvent[] {
   return events;
 }
 
-function verifyTxEmittedAgentPay(
+function verifyTxEmittedSettlement(
   txRes: unknown,
   params: {
     contractId: string;
@@ -354,10 +355,13 @@ function verifyTxEmittedAgentPay(
     expectedToken: string;
     requiredAmount: bigint;
   }
-): { valid: true } | { valid: false; error: string } {
+): { valid: true; topic: "agent_pay" | "proposal_approved" } | { valid: false; error: string } {
   const events = extractContractEvents(txRes);
   if (events.length === 0) {
-    return { valid: false, error: "Transaction contains no Soroban contract events matching agent_pay" };
+    return {
+      valid: false,
+      error: "Transaction contains no Soroban contract events matching agent_pay or proposal_approved",
+    };
   }
   const targetVaultId = BigInt(params.vaultId);
   for (const ev of events) {
@@ -367,7 +371,10 @@ function verifyTxEmittedAgentPay(
       if (Address.contract(Buffer.from(rawCid as unknown as Uint8Array)).toString() !== params.contractId) continue;
       const body = ev.body().v0();
       const topics = body.topics().map((t) => scValToNative(t));
-      if (topics.length < 2 || String(topics[0]) !== "agent_pay") continue;
+      const eventName = String(topics[0] ?? "");
+      if (topics.length < 2 || (eventName !== "agent_pay" && eventName !== "proposal_approved")) {
+        continue;
+      }
       if (BigInt(String(topics[1])) !== targetVaultId) continue;
       const data = scValToNative(body.data()) as Record<string, unknown> | null;
       if (!data || typeof data !== "object") continue;
@@ -377,7 +384,7 @@ function verifyTxEmittedAgentPay(
         String(data.token ?? "") === params.expectedToken &&
         BigInt(String(data.amount ?? "0")) >= params.requiredAmount
       ) {
-        return { valid: true };
+        return { valid: true, topic: eventName };
       }
     } catch {
       // Skip non-matching events
@@ -385,7 +392,7 @@ function verifyTxEmittedAgentPay(
   }
   return {
     valid: false,
-    error: `Transaction did not emit a matching agent_pay event from ${params.contractId} for vault #${params.vaultId}`,
+    error: `Transaction did not emit a matching agent_pay or proposal_approved event from ${params.contractId} for vault #${params.vaultId}`,
   };
 }
 
@@ -512,7 +519,7 @@ export async function handlePaidEndpoint(
     }
     txLedger = txResp.ledger;
 
-    const eventCheck = verifyTxEmittedAgentPay(txResp, {
+    const eventCheck = verifyTxEmittedSettlement(txResp, {
       contractId: challenge.contractId,
       vaultId: vaultIdHeader,
       taskHash: taskHashHeader,

@@ -58,6 +58,21 @@ export interface PaymentReceipt {
   timestamp: bigint;
 }
 
+export type ProposalStatus = "Pending" | "Approved" | "Rejected";
+
+export interface PaymentProposal {
+  id: bigint;
+  vaultId: bigint;
+  agent: string;
+  recipient: string;
+  token: string;
+  amount: bigint;
+  taskHash: string;
+  status: ProposalStatus;
+  createdAt: bigint;
+  resolvedAt: bigint;
+}
+
 export interface PolicyParams {
   vaultId: bigint | number | string;
   agent: string;

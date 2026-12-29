@@ -270,6 +270,61 @@ server.registerTool(
   },
 );
 
+server.registerTool(
+  "aegis_propose_payment",
+  {
+    title: "Escalate Above-Cap Payment for Owner Approval",
+    description:
+      "Queue an on-chain Tier 2 payment proposal via propose_payment when an invoice exceeds per_tx_cap or window_cap. Zero funds move until the vault owner approves on-chain.",
+    inputSchema: {
+      vault_id: z.union([z.string(), z.number()]).describe("Numeric vault ID"),
+      recipient: z.string().regex(/^G[A-Z2-7]{55}$/, "Recipient must be a valid Stellar G... address"),
+      amount_stroops: z.string().regex(/^\d+$/, "Amount in integer stroops (1 XLM = 10000000 stroops)"),
+      task_hash: z.string().regex(/^[0-9a-fA-F]{64}$/, "64-char hex SHA-256 task_hash"),
+      agent_secret: z
+        .string()
+        .optional()
+        .describe("Delegated agent secret key (S...). Falls back to AEGIS_AGENT_SECRET env var."),
+      contract_id: z.string().optional(),
+    },
+  },
+  async ({ vault_id, recipient, amount_stroops, task_hash, agent_secret, contract_id }) => {
+    try {
+      const secret = (agent_secret ?? process.env.AEGIS_AGENT_SECRET ?? "").trim();
+      if (!secret) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify({ error: "Missing delegated agent secret key." }, null, 2),
+            },
+          ],
+        };
+      }
+      const agentKeypair = Keypair.fromSecret(secret);
+      const { client, contractId } = resolveClient(contract_id);
+      const { proposal, txHash } = await client.proposePayment(agentKeypair, {
+        vaultId: BigInt(vault_id),
+        recipient,
+        amount: BigInt(amount_stroops),
+        taskHash: task_hash.toLowerCase(),
+      });
+      return jsonText({
+        contractId,
+        txHash,
+        proposal: {
+          ...proposal,
+          amountXlm: stroopsToXlm(proposal.amount),
+          amountFormatted: formatXlm(proposal.amount),
+        },
+      });
+    } catch (err) {
+      return errorText(err, "Failed to submit Tier 2 payment proposal");
+    }
+  },
+);
+
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);

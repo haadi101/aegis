@@ -780,3 +780,347 @@ fn test_register_agent_preserves_spend_history() {
     assert_eq!(policy.tx_count, 1);
     assert_eq!(policy.window_start, now);
 }
+
+#[test]
+fn test_proposal_approve_overrides_caps_and_preserves_window_spent() {
+    let f = setup();
+    let now = f.env.ledger().timestamp();
+    let v = init_funded_vault(&f, 10 * XLM);
+
+    f.client.register_agent(
+        &v,
+        &f.agent,
+        &(2 * XLM),
+        &(5 * XLM),
+        &3600,
+        &vec![&f.env, f.recipient.clone()],
+        &(now + 86_400),
+    );
+
+    // Spend 1 XLM autonomously via Tier 1
+    f.client
+        .agent_pay(&v, &f.agent, &f.recipient, &XLM, &task_hash(&f.env, 0x01));
+
+    // Propose 6 XLM (exceeds BOTH per_tx_cap=2 XLM and window_cap=5 XLM!)
+    let prop_hash = task_hash(&f.env, 0x02);
+    let proposal = f
+        .client
+        .propose_payment(&v, &f.agent, &f.recipient, &(6 * XLM), &prop_hash);
+    assert_eq!(proposal.status, crate::ProposalStatus::Pending);
+    assert_eq!(f.client.get_pending_proposal_count(&v, &f.agent), 1);
+    assert_eq!(f.client.get_vault(&v).balance, 9 * XLM);
+
+    // Owner approves and settles
+    let receipt = f.client.approve_payment(&v, &proposal.id);
+    assert_eq!(receipt.amount, 6 * XLM);
+    assert_eq!(receipt.task_hash, prop_hash);
+    assert_eq!(f.client.get_receipt(&v, &prop_hash), Some(receipt));
+    assert_eq!(f.client.get_vault(&v).balance, 3 * XLM);
+    assert_eq!(f.token_client.balance(&f.recipient), 7 * XLM);
+    assert_eq!(f.client.get_pending_proposal_count(&v, &f.agent), 0);
+
+    let updated = f.client.get_proposal(&proposal.id).unwrap();
+    assert_eq!(updated.status, crate::ProposalStatus::Approved);
+    assert_eq!(updated.resolved_at, now);
+
+    // window_spent stays strictly at 1 XLM for Tier 1 autonomous caps,
+    // while total_spent (7 XLM) and tx_count (2) include the approved proposal.
+    let policy = f.client.get_agent_policy(&v, &f.agent);
+    assert_eq!(policy.window_spent, XLM);
+    assert_eq!(policy.total_spent, 7 * XLM);
+    assert_eq!(policy.tx_count, 2);
+
+    // Autonomous Tier 1 can still spend up to remaining window (2 XLM <= 5-1)
+    f.client
+        .agent_pay(&v, &f.agent, &f.recipient, &(2 * XLM), &task_hash(&f.env, 0x03));
+    assert_eq!(f.client.get_agent_policy(&v, &f.agent).window_spent, 3 * XLM);
+}
+
+#[test]
+fn test_proposal_reject_moves_zero_funds_and_decrements_pending() {
+    let f = setup();
+    let now = f.env.ledger().timestamp();
+    let v = init_funded_vault(&f, 10 * XLM);
+
+    f.client.register_agent(
+        &v,
+        &f.agent,
+        &(2 * XLM),
+        &(5 * XLM),
+        &3600,
+        &vec![&f.env, f.recipient.clone()],
+        &(now + 86_400),
+    );
+
+    let prop_hash = task_hash(&f.env, 0x22);
+    let proposal = f
+        .client
+        .propose_payment(&v, &f.agent, &f.recipient, &(45_000_000i128), &prop_hash);
+    assert_eq!(f.client.get_pending_proposal_count(&v, &f.agent), 1);
+
+    f.client.reject_payment(&v, &proposal.id);
+    assert_eq!(f.client.get_pending_proposal_count(&v, &f.agent), 0);
+    assert_eq!(f.client.get_vault(&v).balance, 10 * XLM);
+    assert_eq!(f.token_client.balance(&f.recipient), 0);
+    assert_eq!(f.client.get_receipt(&v, &prop_hash), None);
+    assert_eq!(
+        f.client.get_proposal(&proposal.id).unwrap().status,
+        crate::ProposalStatus::Rejected
+    );
+
+    // Re-rejecting or approving a non-pending proposal fails with #15
+    assert_eq!(
+        f.client
+            .try_approve_payment(&v, &proposal.id)
+            .unwrap_err()
+            .unwrap(),
+        AegisError::ProposalNotPending
+    );
+    assert_eq!(
+        f.client
+            .try_reject_payment(&v, &proposal.id)
+            .unwrap_err()
+            .unwrap(),
+        AegisError::ProposalNotPending
+    );
+}
+
+#[test]
+fn test_approve_rechecks_frozen_revoked_and_expired() {
+    let f = setup();
+    let now = f.env.ledger().timestamp();
+    let v = init_funded_vault(&f, 10 * XLM);
+
+    f.client.register_agent(
+        &v,
+        &f.agent,
+        &(2 * XLM),
+        &(5 * XLM),
+        &3600,
+        &vec![&f.env, f.recipient.clone()],
+        &(now + 500),
+    );
+
+    let p = f.client.propose_payment(
+        &v,
+        &f.agent,
+        &f.recipient,
+        &(45_000_000i128),
+        &task_hash(&f.env, 0x31),
+    );
+
+    // Freeze AFTER proposal created -> approve MUST fail with #2 VaultFrozen
+    f.client.set_frozen(&v, &true);
+    assert_eq!(
+        f.client.try_approve_payment(&v, &p.id).unwrap_err().unwrap(),
+        AegisError::VaultFrozen
+    );
+    f.client.set_frozen(&v, &false);
+
+    // Revoke agent AFTER proposal created -> approve MUST fail with #4 AgentRevoked
+    f.client.revoke_agent(&v, &f.agent);
+    assert_eq!(
+        f.client.try_approve_payment(&v, &p.id).unwrap_err().unwrap(),
+        AegisError::AgentRevoked
+    );
+
+    // Re-enable policy, advance past expires_at -> approve MUST fail with #5 SessionExpired
+    f.client.update_policy(
+        &v,
+        &f.agent,
+        &(2 * XLM),
+        &(5 * XLM),
+        &3600,
+        &vec![&f.env, f.recipient.clone()],
+        &(now + 500),
+    );
+    f.env.ledger().with_mut(|li| {
+        li.timestamp = now + 501;
+    });
+    assert_eq!(
+        f.client.try_approve_payment(&v, &p.id).unwrap_err().unwrap(),
+        AegisError::SessionExpired
+    );
+}
+
+#[test]
+fn test_cross_path_task_hash_uniqueness() {
+    let f = setup();
+    let now = f.env.ledger().timestamp();
+    let v = init_funded_vault(&f, 15 * XLM);
+
+    f.client.register_agent(
+        &v,
+        &f.agent,
+        &(2 * XLM),
+        &(10 * XLM),
+        &3600,
+        &vec![&f.env, f.recipient.clone()],
+        &(now + 86_400),
+    );
+
+    // Settled via agent_pay -> propose_payment with same task_hash MUST fail with #11
+    let settled_hash = task_hash(&f.env, 0x41);
+    f.client
+        .agent_pay(&v, &f.agent, &f.recipient, &XLM, &settled_hash);
+    assert_eq!(
+        f.client
+            .try_propose_payment(&v, &f.agent, &f.recipient, &(4 * XLM), &settled_hash)
+            .unwrap_err()
+            .unwrap(),
+        AegisError::TaskHashReplayed
+    );
+
+    // Pending proposal with task_hash -> duplicate propose_payment MUST fail with #11
+    let pending_hash = task_hash(&f.env, 0x42);
+    let p = f
+        .client
+        .propose_payment(&v, &f.agent, &f.recipient, &(4 * XLM), &pending_hash);
+    assert_eq!(
+        f.client
+            .try_propose_payment(&v, &f.agent, &f.recipient, &(4 * XLM), &pending_hash)
+            .unwrap_err()
+            .unwrap(),
+        AegisError::TaskHashReplayed
+    );
+
+    // Approve proposal -> subsequent agent_pay with same task_hash MUST fail with #11
+    f.client.approve_payment(&v, &p.id);
+    assert_eq!(
+        f.client
+            .try_agent_pay(&v, &f.agent, &f.recipient, &XLM, &pending_hash)
+            .unwrap_err()
+            .unwrap(),
+        AegisError::TaskHashReplayed
+    );
+}
+
+#[test]
+fn test_max_pending_proposals_limit_and_recovery() {
+    let f = setup();
+    let now = f.env.ledger().timestamp();
+    let v = init_funded_vault(&f, 50 * XLM);
+
+    f.client.register_agent(
+        &v,
+        &f.agent,
+        &(2 * XLM),
+        &(5 * XLM),
+        &3600,
+        &vec![&f.env, f.recipient.clone()],
+        &(now + 86_400),
+    );
+
+    let mut first_id = 0u64;
+    for i in 0..5u8 {
+        let p = f.client.propose_payment(
+            &v,
+            &f.agent,
+            &f.recipient,
+            &(4 * XLM),
+            &task_hash(&f.env, 0x60 + i),
+        );
+        if i == 0 {
+            first_id = p.id;
+        }
+    }
+    assert_eq!(f.client.get_pending_proposal_count(&v, &f.agent), 5);
+
+    // 6th pending proposal MUST fail with #13 TooManyPendingProposals
+    assert_eq!(
+        f.client
+            .try_propose_payment(
+                &v,
+                &f.agent,
+                &f.recipient,
+                &(4 * XLM),
+                &task_hash(&f.env, 0x70),
+            )
+            .unwrap_err()
+            .unwrap(),
+        AegisError::TooManyPendingProposals
+    );
+
+    // Rejecting one frees a slot
+    f.client.reject_payment(&v, &first_id);
+    assert_eq!(f.client.get_pending_proposal_count(&v, &f.agent), 4);
+    let p6 = f.client.propose_payment(
+        &v,
+        &f.agent,
+        &f.recipient,
+        &(4 * XLM),
+        &task_hash(&f.env, 0x70),
+    );
+    assert_eq!(p6.status, crate::ProposalStatus::Pending);
+    assert_eq!(f.client.get_pending_proposal_count(&v, &f.agent), 5);
+}
+
+#[test]
+fn test_proposal_auth_and_lookup_errors() {
+    let f = setup();
+    let now = f.env.ledger().timestamp();
+    let v = init_funded_vault(&f, 10 * XLM);
+    let v2 = init_funded_vault(&f, 10 * XLM);
+
+    f.client.register_agent(
+        &v,
+        &f.agent,
+        &(2 * XLM),
+        &(5 * XLM),
+        &3600,
+        &vec![&f.env, f.recipient.clone()],
+        &(now + 86_400),
+    );
+
+    // Nonexistent proposal -> #14 ProposalNotFound
+    assert_eq!(
+        f.client.try_approve_payment(&v, &999).unwrap_err().unwrap(),
+        AegisError::ProposalNotFound
+    );
+
+    let p = f.client.propose_payment(
+        &v,
+        &f.agent,
+        &f.recipient,
+        &(45_000_000i128),
+        &task_hash(&f.env, 0x81),
+    );
+
+    // Wrong vault_id -> #14 ProposalNotFound
+    assert_eq!(
+        f.client.try_approve_payment(&v2, &p.id).unwrap_err().unwrap(),
+        AegisError::ProposalNotFound
+    );
+
+    // Non-owner cannot approve or reject
+    let contract_addr = f.client.address.clone();
+    let res = f
+        .client
+        .mock_auths(&[MockAuth {
+            address: &f.outsider,
+            invoke: &MockAuthInvoke {
+                contract: &contract_addr,
+                fn_name: "approve_payment",
+                args: (v, p.id).into_val(&f.env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_approve_payment(&v, &p.id);
+    assert!(res.is_err());
+
+    let res = f
+        .client
+        .mock_auths(&[MockAuth {
+            address: &f.outsider,
+            invoke: &MockAuthInvoke {
+                contract: &contract_addr,
+                fn_name: "reject_payment",
+                args: (v, p.id).into_val(&f.env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_reject_payment(&v, &p.id);
+    assert!(res.is_err());
+
+    assert_eq!(f.client.get_vault_proposals(&v), vec![&f.env, p.id]);
+}

@@ -1,6 +1,6 @@
-use soroban_sdk::{symbol_short, Address, Env};
+use soroban_sdk::{symbol_short, Address, Env, Symbol};
 
-use crate::types::PaymentReceipt;
+use crate::types::{PaymentProposal, PaymentReceipt};
 
 pub fn emit_deposit(env: &Env, vault_id: u64, from: &Address, amount: i128, new_balance: i128) {
     env.events().publish(
@@ -45,5 +45,31 @@ pub fn emit_agent_pay(env: &Env, vault_id: u64, agent: &Address, receipt: &Payme
     env.events().publish(
         (symbol_short!("agent_pay"), vault_id, agent.clone()),
         receipt.clone(),
+    );
+}
+
+pub fn emit_proposal_created(
+    env: &Env,
+    vault_id: u64,
+    agent: &Address,
+    proposal: &PaymentProposal,
+) {
+    env.events().publish(
+        (Symbol::new(env, "proposal_created"), vault_id, agent.clone()),
+        proposal.clone(),
+    );
+}
+
+pub fn emit_proposal_approved(env: &Env, vault_id: u64, agent: &Address, receipt: &PaymentReceipt) {
+    env.events().publish(
+        (Symbol::new(env, "proposal_approved"), vault_id, agent.clone()),
+        receipt.clone(),
+    );
+}
+
+pub fn emit_proposal_rejected(env: &Env, vault_id: u64, proposal_id: u64, agent: &Address) {
+    env.events().publish(
+        (Symbol::new(env, "proposal_rejected"), vault_id, agent.clone()),
+        proposal_id,
     );
 }

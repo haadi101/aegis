@@ -91,17 +91,35 @@ export const CONTRACT_ERRORS: Record<number, ContractErrorMeta> = {
     title: "Invalid Policy",
     message: "Policy violated invariants (per_tx_cap > 0, window_cap >= per_tx_cap, window_seconds > 0, expires_at > now).",
   },
+  13: {
+    code: 13,
+    name: "TooManyPendingProposals",
+    title: "Too Many Pending Proposals",
+    message: "Agent already has 5 pending proposals awaiting owner review. Approve or reject one first.",
+  },
+  14: {
+    code: 14,
+    name: "ProposalNotFound",
+    title: "Proposal Not Found",
+    message: "Proposal ID does not exist on this vault.",
+  },
+  15: {
+    code: 15,
+    name: "ProposalNotPending",
+    title: "Proposal Already Resolved",
+    message: "This proposal has already been approved or rejected.",
+  },
 };
 
 export interface PaidEndpointSpec {
-  id: "stellar-brief" | "contract-risk" | "market-pulse";
-  path: `/api/paid/${"stellar-brief" | "contract-risk" | "market-pulse"}`;
+  id: "stellar-brief" | "contract-risk" | "market-pulse" | "deep-audit";
+  path: `/api/paid/${"stellar-brief" | "contract-risk" | "market-pulse" | "deep-audit"}`;
   title: string;
   subtitle: string;
   priceXlm: string;
   priceStroops: string;
   badge: string;
-  accent: "cyan" | "emerald" | "amber";
+  accent: "cyan" | "emerald" | "amber" | "indigo";
 }
 
 export const PAID_ENDPOINTS: PaidEndpointSpec[] = [
@@ -134,6 +152,16 @@ export const PAID_ENDPOINTS: PaidEndpointSpec[] = [
     priceStroops: "10000000",
     badge: "ORDERBOOK",
     accent: "emerald",
+  },
+  {
+    id: "deep-audit",
+    path: "/api/paid/deep-audit",
+    title: "Deep Audit (Owner Co-Sign)",
+    subtitle: "Exceeds 2.00 XLM autonomous cap. Triggers Tier 2 owner approval via propose_payment.",
+    priceXlm: "4.5",
+    priceStroops: "45000000",
+    badge: "TIER 2 APPROVAL",
+    accent: "indigo",
   },
 ];
 

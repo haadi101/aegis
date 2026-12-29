@@ -21,8 +21,10 @@ import { AegisContractError, decodeContractError } from "./errors.js";
 import type {
   AgentPayParams,
   AgentPolicy,
+  PaymentProposal,
   PaymentReceipt,
   PolicyParams,
+  ProposalStatus,
   Vault,
 } from "./types.js";
 
@@ -140,6 +142,35 @@ export function parsePaymentReceipt(raw: unknown): PaymentReceipt {
     amount: BigInt(obj.amount as bigint | number | string),
     taskHash: normalizeTaskHash(obj.task_hash),
     timestamp: BigInt(obj.timestamp as bigint | number | string),
+  };
+}
+
+export function parsePaymentProposal(raw: unknown): PaymentProposal {
+  const obj = raw as Record<string, unknown>;
+  if (!obj || typeof obj !== "object") {
+    throw new Error("Invalid PaymentProposal struct returned from contract");
+  }
+  const rawStatus = obj.status;
+  let status: ProposalStatus = "Pending";
+  if (rawStatus === 1 || rawStatus === 1n || rawStatus === "Approved") {
+    status = "Approved";
+  } else if (rawStatus === 2 || rawStatus === 2n || rawStatus === "Rejected") {
+    status = "Rejected";
+  } else if (Array.isArray(rawStatus) && typeof rawStatus[0] === "string") {
+    if (rawStatus[0] === "Approved") status = "Approved";
+    else if (rawStatus[0] === "Rejected") status = "Rejected";
+  }
+  return {
+    id: BigInt(obj.id as bigint | number | string),
+    vaultId: BigInt(obj.vault_id as bigint | number | string),
+    agent: String(obj.agent),
+    recipient: String(obj.recipient),
+    token: String(obj.token),
+    amount: BigInt(obj.amount as bigint | number | string),
+    taskHash: normalizeTaskHash(obj.task_hash),
+    status,
+    createdAt: BigInt(obj.created_at as bigint | number | string),
+    resolvedAt: BigInt(obj.resolved_at as bigint | number | string),
   };
 }
 
@@ -330,6 +361,34 @@ export class AegisClient {
   }
 
   // ---- Read-only contract views ----
+
+  async getProposal(proposalId: bigint | number | string): Promise<PaymentProposal | null> {
+    const retval = await this.simulateRead("get_proposal", [toU64ScVal(proposalId)]);
+    if (!retval) return null;
+    const native = scValToNative(retval);
+    if (native === null || native === undefined) return null;
+    return parsePaymentProposal(native);
+  }
+
+  async getVaultProposals(vaultId: bigint | number | string): Promise<bigint[]> {
+    const retval = await this.simulateRead("get_vault_proposals", [toU64ScVal(vaultId)]);
+    if (!retval) return [];
+    const native = scValToNative(retval);
+    if (!Array.isArray(native)) return [];
+    return native.map((v) => BigInt(v as bigint | number | string));
+  }
+
+  async getPendingProposalCount(
+    vaultId: bigint | number | string,
+    agent: string,
+  ): Promise<number> {
+    const retval = await this.simulateRead("get_pending_proposal_count", [
+      toU64ScVal(vaultId),
+      toAddressScVal(agent),
+    ]);
+    if (!retval) return 0;
+    return Number(scValToNative(retval) ?? 0);
+  }
 
   async getVault(vaultId: bigint | number | string): Promise<Vault> {
     const retval = await this.simulateRead("get_vault", [toU64ScVal(vaultId)]);
@@ -604,5 +663,52 @@ export class AegisClient {
     }
     const receipt = parsePaymentReceipt(scValToNative(res.returnValue));
     return { receipt, txHash: res.txHash };
+  }
+
+  async proposePayment(
+    agentKeypair: Keypair,
+    params: AgentPayParams,
+  ): Promise<{ proposal: PaymentProposal; txHash: string }> {
+    const agentAddress = params.agent ?? agentKeypair.publicKey();
+    const res = await this.signAndSubmit(agentKeypair, "propose_payment", [
+      toU64ScVal(params.vaultId),
+      toAddressScVal(agentAddress),
+      toAddressScVal(params.recipient),
+      toI128ScVal(params.amount),
+      toBytes32ScVal(params.taskHash),
+    ]);
+    if (!res.returnValue) {
+      throw new Error("propose_payment succeeded without returning a PaymentProposal");
+    }
+    const proposal = parsePaymentProposal(scValToNative(res.returnValue));
+    return { proposal, txHash: res.txHash };
+  }
+
+  async approvePayment(
+    ownerKeypair: Keypair,
+    vaultId: bigint | number | string,
+    proposalId: bigint | number | string,
+  ): Promise<{ receipt: PaymentReceipt; txHash: string }> {
+    const res = await this.signAndSubmit(ownerKeypair, "approve_payment", [
+      toU64ScVal(vaultId),
+      toU64ScVal(proposalId),
+    ]);
+    if (!res.returnValue) {
+      throw new Error("approve_payment succeeded without returning a PaymentReceipt");
+    }
+    const receipt = parsePaymentReceipt(scValToNative(res.returnValue));
+    return { receipt, txHash: res.txHash };
+  }
+
+  async rejectPayment(
+    ownerKeypair: Keypair,
+    vaultId: bigint | number | string,
+    proposalId: bigint | number | string,
+  ): Promise<{ txHash: string }> {
+    const res = await this.signAndSubmit(ownerKeypair, "reject_payment", [
+      toU64ScVal(vaultId),
+      toU64ScVal(proposalId),
+    ]);
+    return { txHash: res.txHash };
   }
 }

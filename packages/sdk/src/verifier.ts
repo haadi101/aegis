@@ -139,10 +139,10 @@ function extractContractEvents(txRes: unknown): unknown[] {
 
 /**
  * Cryptographically bind a submitted txHash to the Aegis contract's emitted
- * `agent_pay` event so callers cannot pair an unrelated successful txHash with
- * a valid on-chain receipt.
+ * `agent_pay` OR `proposal_approved` event so callers cannot pair an unrelated
+ * successful txHash with a valid on-chain receipt.
  */
-export function verifyTxEmittedAgentPay(
+export function verifyTxEmittedSettlement(
   txRes: unknown,
   params: {
     contractId: string;
@@ -152,12 +152,12 @@ export function verifyTxEmittedAgentPay(
     expectedToken: string;
     requiredAmount: bigint;
   },
-): { valid: true } | { valid: false; error: string } {
+): { valid: true; topic: "agent_pay" | "proposal_approved" } | { valid: false; error: string } {
   const events = extractContractEvents(txRes);
   if (events.length === 0) {
     return {
       valid: false,
-      error: "Transaction contains no Soroban contract events matching agent_pay",
+      error: "Transaction contains no Soroban contract events matching agent_pay or proposal_approved",
     };
   }
 
@@ -179,7 +179,10 @@ export function verifyTxEmittedAgentPay(
       if (!bodyVal || !Array.isArray(bodyVal.topics) || !bodyVal.data) continue;
 
       const topics = bodyVal.topics.map((t) => scValToNative(t));
-      if (topics.length < 2 || String(topics[0]) !== "agent_pay") continue;
+      const eventName = String(topics[0] ?? "");
+      if (topics.length < 2 || (eventName !== "agent_pay" && eventName !== "proposal_approved")) {
+        continue;
+      }
       if (BigInt(String(topics[1])) !== targetVaultId) continue;
 
       const data = scValToNative(bodyVal.data) as Record<string, unknown> | null;
@@ -196,7 +199,7 @@ export function verifyTxEmittedAgentPay(
         evToken === params.expectedToken &&
         evAmount >= params.requiredAmount
       ) {
-        return { valid: true };
+        return { valid: true, topic: eventName };
       }
     } catch {
       // Ignore unrelated/malformed events and keep scanning
@@ -205,15 +208,18 @@ export function verifyTxEmittedAgentPay(
 
   return {
     valid: false,
-    error: `Transaction did not emit a matching agent_pay event from ${params.contractId} for vault #${params.vaultId} and task_hash ${normalizedTaskHash}`,
+    error: `Transaction did not emit a matching agent_pay or proposal_approved event from ${params.contractId} for vault #${params.vaultId} and task_hash ${normalizedTaskHash}`,
   };
 }
 
+export const verifyTxEmittedAgentPay = verifyTxEmittedSettlement;
+
 /**
- * Independently verify an agent_pay settlement directly against Stellar Soroban RPC:
+ * Independently verify an agent_pay or owner-approved proposal_approved settlement
+ * directly against Stellar Soroban RPC:
  * 1. Check replay store
  * 2. Call rpc.Server.getTransaction(txHash) and require status === "SUCCESS"
- * 3. Verify txHash emitted the matching Aegis `agent_pay` ContractEvent
+ * 3. Verify txHash emitted a matching Aegis `agent_pay` or `proposal_approved` ContractEvent
  * 4. Simulate read-only get_receipt(vaultId, taskHash) on the Aegis contract
  * 5. Assert recipient, token, amount >= requiredAmount, and task_hash match
  */
@@ -276,7 +282,7 @@ export async function verifyPaymentOnChain(
     }
     ledger = txRes.ledger;
 
-    const eventCheck = verifyTxEmittedAgentPay(txRes, {
+    const eventCheck = verifyTxEmittedSettlement(txRes, {
       contractId: input.contractId,
       vaultId: vaultIdStr,
       taskHash: normalizedTaskHash,
@@ -778,13 +784,20 @@ export async function handlePaidResourceRequest(
       rpcUrl: config.rpcUrl,
       fetchFn: input.fetchFn,
     });
-  } else if (endpoint.path === "/api/paid/contract-risk") {
+  } else if (endpoint.path === "/api/paid/contract-risk" || endpoint.path === "/api/paid/deep-audit") {
     data = await fetchContractRisk({
       contractId: config.contractId,
       targetContractId: input.query?.contractId,
       rpcUrl: config.rpcUrl,
       horizonUrl: config.horizonUrl,
     });
+    if (endpoint.path === "/api/paid/deep-audit") {
+      data = {
+        ...data,
+        tier: "TIER_2_OWNER_APPROVED",
+        reportType: "Deep Soroban & Policy Audit",
+      };
+    }
   } else {
     data = await fetchMarketPulse({
       horizonUrl: config.horizonUrl,

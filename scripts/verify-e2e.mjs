@@ -634,6 +634,155 @@ async function main() {
   ]);
   record("set_frozen(false)", true, `vault ${vaultId} unfrozen`, unfreezeRes.txHash);
 
+  // 8b. Phase 2 Tier 2 Human-in-the-Loop Escalation (if contract exposes propose_payment)
+  const policyBeforeProp = await h.simulateRead(owner.publicKey(), "get_agent_policy", [
+    h.u64ScVal(vaultId),
+    h.addrScVal(agent.publicKey()),
+  ]);
+  const windowSpentBefore = BigInt(policyBeforeProp.window_spent);
+  const totalSpentBefore = BigInt(policyBeforeProp.total_spent);
+
+  const rejectHash = randomTaskHash("prop-reject");
+  const propRejectRes = await h.invoke(agent, "propose_payment", [
+    h.u64ScVal(vaultId),
+    h.addrScVal(agent.publicKey()),
+    h.addrScVal(merchant.publicKey()),
+    h.i128ScVal(4_5000000n),
+    h.bytes32ScVal(rejectHash),
+  ]);
+  const propRejectId = BigInt(propRejectRes.returnValue.id);
+  const rejectRes = await h.invoke(owner, "reject_payment", [
+    h.u64ScVal(vaultId),
+    h.u64ScVal(propRejectId),
+  ]);
+  const countAfterReject = Number(
+    await h.simulateRead(owner.publicKey(), "get_pending_proposal_count", [
+      h.u64ScVal(vaultId),
+      h.addrScVal(agent.publicKey()),
+    ])
+  );
+  if (countAfterReject !== 0) {
+    throw new Error(`Expected pending count 0 after reject, got ${countAfterReject}`);
+  }
+  record(
+    "Tier 2 propose -> reject (0 XLM moved)",
+    true,
+    `proposal #${propRejectId} rejected, pending=0`,
+    rejectRes.txHash
+  );
+
+  // Propose -> freeze -> approve MUST fail with #2 VaultFrozen
+  const freezePropHash = randomTaskHash("prop-freeze-check");
+  const propFreezeRes = await h.invoke(agent, "propose_payment", [
+    h.u64ScVal(vaultId),
+    h.addrScVal(agent.publicKey()),
+    h.addrScVal(merchant.publicKey()),
+    h.i128ScVal(4_5000000n),
+    h.bytes32ScVal(freezePropHash),
+  ]);
+  const propFreezeId = BigInt(propFreezeRes.returnValue.id);
+  await h.invoke(owner, "set_frozen", [h.u64ScVal(vaultId), h.boolScVal(true)]);
+  const freezeApproveErr = await h.simulateExpectError(
+    owner.publicKey(),
+    "approve_payment",
+    [h.u64ScVal(vaultId), h.u64ScVal(propFreezeId)],
+    2,
+    "approve_payment while frozen"
+  );
+  record(
+    "Tier 2 freeze blocks approve_payment (#2)",
+    true,
+    `rejected with Error(Contract, #${freezeApproveErr.code})`
+  );
+  await h.invoke(owner, "set_frozen", [h.u64ScVal(vaultId), h.boolScVal(false)]);
+
+  // Approve 4.5 XLM (> 2 XLM per_tx_cap), verify receipt + window_spent preserved + total_spent updated
+  const approveRes = await h.invoke(owner, "approve_payment", [
+    h.u64ScVal(vaultId),
+    h.u64ScVal(propFreezeId),
+  ]);
+  const propReceipt = await h.simulateRead(owner.publicKey(), "get_receipt", [
+    h.u64ScVal(vaultId),
+    h.bytes32ScVal(freezePropHash),
+  ]);
+  if (!propReceipt || BigInt(propReceipt.amount) !== 4_5000000n) {
+    throw new Error("Approved proposal receipt missing or wrong amount");
+  }
+  const policyAfterProp = await h.simulateRead(owner.publicKey(), "get_agent_policy", [
+    h.u64ScVal(vaultId),
+    h.addrScVal(agent.publicKey()),
+  ]);
+  if (BigInt(policyAfterProp.window_spent) !== windowSpentBefore) {
+    throw new Error(`Expected window_spent=${windowSpentBefore}, got ${policyAfterProp.window_spent}`);
+  }
+  if (BigInt(policyAfterProp.total_spent) !== totalSpentBefore + 4_5000000n) {
+    throw new Error(`Expected total_spent=${totalSpentBefore + 4_5000000n}, got ${policyAfterProp.total_spent}`);
+  }
+  record(
+    "Tier 2 approve_payment (4.5 XLM > 2 XLM cap)",
+    true,
+    `receipt verified, window_spent preserved (${windowSpentBefore}), total_spent updated`,
+    approveRes.txHash
+  );
+
+  // Cross-path replay check: both agent_pay and propose_payment MUST reject settled freezePropHash (#11)
+  await h.simulateExpectError(
+    agent.publicKey(),
+    "agent_pay",
+    [
+      h.u64ScVal(vaultId),
+      h.addrScVal(agent.publicKey()),
+      h.addrScVal(merchant.publicKey()),
+      h.i128ScVal(1_0000000n),
+      h.bytes32ScVal(freezePropHash),
+    ],
+    11,
+    "Cross-path agent_pay replay"
+  );
+  await h.simulateExpectError(
+    agent.publicKey(),
+    "propose_payment",
+    [
+      h.u64ScVal(vaultId),
+      h.addrScVal(agent.publicKey()),
+      h.addrScVal(merchant.publicKey()),
+      h.i128ScVal(1_0000000n),
+      h.bytes32ScVal(freezePropHash),
+    ],
+    11,
+    "Cross-path propose_payment replay"
+  );
+  record("Tier 2 cross-path replay guard (#11)", true, "both agent_pay & propose_payment rejected");
+
+  // MAX_PENDING_PROPOSALS = 5 (queue 5, 6th rejected #13)
+  for (let i = 0; i < 5; i++) {
+    await h.invoke(agent, "propose_payment", [
+      h.u64ScVal(vaultId),
+      h.addrScVal(agent.publicKey()),
+      h.addrScVal(merchant.publicKey()),
+      h.i128ScVal(1_0000000n),
+      h.bytes32ScVal(randomTaskHash(`spam-${i}`)),
+    ]);
+  }
+  const spamErr = await h.simulateExpectError(
+    agent.publicKey(),
+    "propose_payment",
+    [
+      h.u64ScVal(vaultId),
+      h.addrScVal(agent.publicKey()),
+      h.addrScVal(merchant.publicKey()),
+      h.i128ScVal(1_0000000n),
+      h.bytes32ScVal(randomTaskHash("spam-6")),
+    ],
+    13,
+    "TooManyPendingProposals"
+  );
+  record(
+    "Tier 2 MAX_PENDING_PROPOSALS cap (#13)",
+    true,
+    `6th pending proposal rejected with Error(Contract, #${spamErr.code})`
+  );
+
   // 9. revoke_agent -> #4 AgentRevoked
   const revokeRes = await h.invoke(owner, "revoke_agent", [
     h.u64ScVal(vaultId),

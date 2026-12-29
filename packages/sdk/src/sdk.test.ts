@@ -49,11 +49,12 @@ describe("constants & formatting helpers", () => {
   });
 
   it("matches paid endpoint catalog from CONTRACT_SPEC", () => {
-    expect(PAID_ENDPOINTS).toHaveLength(3);
+    expect(PAID_ENDPOINTS).toHaveLength(4);
     expect(PAID_ENDPOINTS.map((e) => [e.path, e.amountStroops])).toEqual([
       ["/api/paid/stellar-brief", "15000000"],
       ["/api/paid/contract-risk", "20000000"],
       ["/api/paid/market-pulse", "10000000"],
+      ["/api/paid/deep-audit", "45000000"],
     ]);
   });
 
@@ -207,7 +208,11 @@ describe("SHA-256 taskHash & HMAC-SHA256 x402 challenges", () => {
   });
 });
 
-function makeAgentPayEvent(contractId: string, receipt: PaymentReceipt): xdr.ContractEvent {
+function makeSettlementEvent(
+  contractId: string,
+  receipt: PaymentReceipt,
+  eventName: "agent_pay" | "proposal_approved" | "unrelated_event" = "agent_pay",
+): xdr.ContractEvent {
   return new xdr.ContractEvent({
     ext: xdr.ExtensionPoint.v0(),
     contractId: new xdr.ContractId(Address.fromString(contractId).toBuffer()),
@@ -215,7 +220,7 @@ function makeAgentPayEvent(contractId: string, receipt: PaymentReceipt): xdr.Con
     body: xdr.ContractEventBody.v0(
       new xdr.ContractEventV0({
         topics: [
-          nativeToScVal("agent_pay", { type: "symbol" }),
+          nativeToScVal(eventName, { type: "symbol" }),
           nativeToScVal(receipt.vaultId, { type: "u64" }),
           Address.fromString(receipt.agent).toScVal(),
         ],
@@ -252,6 +257,10 @@ function makeAgentPayEvent(contractId: string, receipt: PaymentReceipt): xdr.Con
       }),
     ),
   });
+}
+
+function makeAgentPayEvent(contractId: string, receipt: PaymentReceipt): xdr.ContractEvent {
+  return makeSettlementEvent(contractId, receipt, "agent_pay");
 }
 
 describe("verifyPaymentOnChain & replay guard", () => {
@@ -436,6 +445,37 @@ describe("verifyPaymentOnChain & replay guard", () => {
     });
     expect(unboundTx.valid).toBe(false);
     if (!unboundTx.valid) expect(unboundTx.code).toBe("TX_EVENT_MISMATCH");
+
+    // Unrelated event topic MUST be rejected
+    const wrongEvent = await verifyPaymentOnChain({
+      contractId: TEST_CONTRACT,
+      expectedRecipient: TEST_MERCHANT,
+      requiredAmount: 15_000_000n,
+      txHash: TEST_TX_HASH,
+      vaultId: 1,
+      taskHash,
+      client: makeMockClient(baseReceipt, rpc.Api.GetTransactionStatus.SUCCESS, [
+        makeSettlementEvent(TEST_CONTRACT, baseReceipt, "unrelated_event"),
+      ]),
+    });
+    expect(wrongEvent.valid).toBe(false);
+    if (!wrongEvent.valid) expect(wrongEvent.code).toBe("TX_EVENT_MISMATCH");
+
+    // Owner-approved proposal_approved event MUST be accepted
+    const approvedTx = await verifyPaymentOnChain({
+      contractId: TEST_CONTRACT,
+      expectedRecipient: TEST_MERCHANT,
+      requiredAmount: 45_000_000n,
+      txHash: "c".repeat(64),
+      vaultId: 1,
+      taskHash,
+      client: makeMockClient(
+        { ...baseReceipt, amount: 45_000_000n },
+        rpc.Api.GetTransactionStatus.SUCCESS,
+        [makeSettlementEvent(TEST_CONTRACT, { ...baseReceipt, amount: 45_000_000n }, "proposal_approved")],
+      ),
+    });
+    expect(approvedTx.valid).toBe(true);
   });
 });
 
