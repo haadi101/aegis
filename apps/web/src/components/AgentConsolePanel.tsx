@@ -120,7 +120,7 @@ export function AgentConsolePanel({
                   HTTP 402 challenge → delegated Soroban <code className="font-mono">agent_pay</code> → RPC receipt check
                 </p>
               </div>
-              <span className="rounded-full bg-[#F2F4F8] px-2.5 py-1 font-mono text-[11px] text-[#5F6577]">
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-[#F2F4F8] px-2.5 py-1 font-mono text-[11px] text-[#5F6577]">
                 aegis-x402-v1
               </span>
             </div>
