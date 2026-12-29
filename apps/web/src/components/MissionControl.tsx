@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { Keypair } from "@stellar/stellar-sdk";
 import {
   getNetwork as freighterGetNetwork,
@@ -8,12 +9,7 @@ import {
   requestAccess as freighterRequestAccess,
   signTransaction as freighterSignTransaction,
 } from "@stellar/freighter-api";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  ExternalLink,
-  RefreshCw,
-} from "lucide-react";
+import { ArrowUpRight, Loader2 } from "lucide-react";
 import {
   AegisWebClient,
   decodeContractError,
@@ -27,13 +23,15 @@ import {
 } from "@/lib/aegis";
 import {
   STELLAR_TESTNET,
-  explorerTxUrl,
+  explorerContractUrl,
+  formatDuration,
   shortenAddress,
   stroopsToXlm,
   xlmToStroops,
   type PaidEndpointSpec,
   type PublicAppConfig,
 } from "@/lib/config";
+import { cn } from "@/lib/utils";
 import { TopStatusBar } from "./TopStatusBar";
 import { OnboardingHero } from "./OnboardingHero";
 import { OwnerPolicyPanel } from "./OwnerPolicyPanel";
@@ -84,6 +82,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
   const [vault, setVault] = useState<Vault | null>(null);
   const [policy, setPolicy] = useState<AgentPolicy | null>(null);
   const [lastTaskHash, setLastTaskHash] = useState<string | null>(null);
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
   // Provisioning state
   const [isInitializing, setIsInitializing] = useState(false);
@@ -97,13 +96,18 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
   const [unlockedPayload, setUnlockedPayload] = useState<UnlockedPayload | null>(null);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
 
+  useEffect(() => {
+    const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(id);
+  }, []);
+
   const showToast = useCallback((type: "ok" | "error" | "info", text: string) => {
     setToast({ type, text });
   }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 5500);
+    const t = setTimeout(() => setToast(null), 5000);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -116,7 +120,6 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     }
   }, [activeContractId, config.rpcUrl]);
 
-  // Poll /api/config once on mount if contractId was initially empty
   useEffect(() => {
     if (config.contractId) return;
     fetch("/api/config", { cache: "no-store" })
@@ -130,7 +133,6 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       .catch(() => {});
   }, [config.contractId]);
 
-  // Poll latest ledger status every 12s
   useEffect(() => {
     let cancelled = false;
     const poll = async () => {
@@ -142,7 +144,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         const info = await rpcClient.getLatestLedger();
         if (!cancelled) setLedgerInfo(info);
       } catch {
-        // Leave last known ledger info
+        // Keep last known ledger info
       }
     };
     poll();
@@ -232,10 +234,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
 
     const steps: InitStep[] = [
       { id: "keys", label: "Generate ephemeral Owner, Agent & Merchant keys", status: "active" },
-      { id: "fund", label: "Fund 3 accounts via Stellar Friendbot (Testnet)", status: "pending" },
-      { id: "init", label: "Create smart vault on Soroban (init)", status: "pending" },
-      { id: "deposit", label: "Deposit 10.00 XLM into vault (deposit)", status: "pending" },
-      { id: "policy", label: "Register Agent policy (2 XLM/tx, 5 XLM/1h)", status: "pending" },
+      { id: "fund", label: "Fund accounts via Stellar Friendbot", status: "pending" },
+      { id: "init", label: "Initialize Soroban smart vault", status: "pending" },
+      { id: "deposit", label: "Deposit 10.00 XLM into vault", status: "pending" },
+      { id: "policy", label: "Register agent policy guardrails", status: "pending" },
     ];
     setInitSteps(steps);
 
@@ -254,13 +256,13 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         detail: `Owner ${shortenAddress(owner.publicKey(), 4, 4)} · Agent ${shortenAddress(agent.publicKey(), 4, 4)}`,
       });
 
-      patchStep("fund", { status: "active", detail: "Calling friendbot.stellar.org in parallel…" });
+      patchStep("fund", { status: "active", detail: "Requesting Friendbot liquidity…" });
       await Promise.all([
         fundWithFriendbot(owner.publicKey()),
         fundWithFriendbot(agent.publicKey()),
         fundWithFriendbot(merchant.publicKey()),
       ]);
-      patchStep("fund", { status: "done", detail: "All 3 Testnet accounts funded" });
+      patchStep("fund", { status: "done", detail: "3 Testnet accounts funded" });
 
       const ownerSigner = keypairSigner(owner);
 
@@ -273,17 +275,17 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         txHash: initRes.txHash,
       });
 
-      patchStep("deposit", { status: "active", detail: "Depositing 10.00 XLM (100,000,000 stroops)…" });
+      patchStep("deposit", { status: "active", detail: "Locking 10.00 XLM in vault…" });
       const depAmount = xlmToStroops(10);
       const depRes = await client.deposit(newVaultId, owner.publicKey(), depAmount, ownerSigner);
       patchStep("deposit", {
         status: "done",
-        detail: "10.00 XLM locked in smart vault",
+        detail: "10.00 XLM deposited",
         txHash: depRes.txHash,
       });
 
-      patchStep("policy", { status: "active", detail: "Calling register_agent with whitelist=[Merchant]…" });
-      const expiresAt = Math.floor(Date.now() / 1000) + 86_400; // 24h
+      patchStep("policy", { status: "active", detail: "Registering delegated agent policy…" });
+      const expiresAt = Math.floor(Date.now() / 1000) + 86_400;
       const regRes = await client.registerAgent(
         newVaultId,
         owner.publicKey(),
@@ -299,7 +301,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       );
       patchStep("policy", {
         status: "done",
-        detail: "Agent armed (2 XLM/tx · 5 XLM/hr · 24h TTL)",
+        detail: "2.00 XLM/tx · 5.00 XLM/hr · 24h TTL",
         txHash: regRes.txHash,
       });
 
@@ -311,14 +313,14 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       appendAudit({
         badge: "INIT",
         actor: "owner",
-        action: `Vault #${newVaultId.toString()} Initialized`,
-        detail: `Contract ${shortenAddress(client.contractId, 6, 5)} · Owner ${shortenAddress(owner.publicKey(), 5, 4)}`,
+        action: `Vault #${newVaultId.toString()} initialized`,
+        detail: `Owner ${shortenAddress(owner.publicKey(), 6, 4)}`,
         txHash: initRes.txHash,
       });
       appendAudit({
         badge: "DEPOSIT",
         actor: "owner",
-        action: "Initial Vault Deposit",
+        action: "Initial vault deposit",
         amountXlm: "+10.00 XLM",
         detail: "Native XLM SAC transferred into Aegis vault",
         txHash: depRes.txHash,
@@ -326,13 +328,13 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       appendAudit({
         badge: "POLICY",
         actor: "owner",
-        action: "Agent Policy Registered",
-        detail: `per_tx=2 XLM · window=5 XLM/3600s · whitelist=[${shortenAddress(merchant.publicKey(), 5, 4)}]`,
+        action: "Agent policy registered",
+        detail: `2.00 XLM/tx · 5.00 XLM/3600s · whitelist=[${shortenAddress(merchant.publicKey(), 5, 4)}]`,
         txHash: regRes.txHash,
       });
 
       await refreshOnChainState(newVaultId, agent.publicKey(), client);
-      showToast("ok", `Live Sandbox Vault #${newVaultId.toString()} armed on Stellar Testnet!`);
+      showToast("ok", `Vault #${newVaultId.toString()} ready on Stellar Testnet`);
     } catch (err) {
       const decoded = decodeContractError(err);
       setInitError(decoded.raw);
@@ -352,7 +354,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     try {
       const conn = await freighterIsConnected();
       if (!conn.isConnected) {
-        throw new Error("Freighter extension not detected. Install Freighter or use the 1-Click Testnet Sandbox.");
+        throw new Error("Freighter extension not detected. Install Freighter or use Testnet Sandbox.");
       }
       const access = await freighterRequestAccess();
       if (access.error || !access.address) {
@@ -360,7 +362,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       }
       const net = await freighterGetNetwork();
       if (net.network && net.network.toUpperCase() !== "TESTNET") {
-        throw new Error(`Freighter is on ${net.network}. Please switch Freighter to Stellar Testnet.`);
+        throw new Error(`Freighter is on ${net.network}. Switch Freighter to Stellar Testnet.`);
       }
 
       const ownerAddr = access.address;
@@ -376,7 +378,6 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         return res.signedTxXdr;
       };
 
-      // Check if user already has a vault; otherwise initialize a fresh one
       const existing = await client.getOwnerVaults(ownerAddr);
       let vid: bigint;
       if (existing.length > 0) {
@@ -385,7 +386,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           badge: "INIT",
           actor: "owner",
           action: `Attached Freighter Vault #${vid.toString()}`,
-          detail: `Loaded existing vault owned by ${shortenAddress(ownerAddr, 6, 5)}`,
+          detail: `Loaded vault owned by ${shortenAddress(ownerAddr, 6, 5)}`,
         });
       } else {
         const initRes = await client.initVault(ownerAddr, config.nativeXlmSac, signer);
@@ -394,13 +395,12 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         appendAudit({
           badge: "INIT",
           actor: "owner",
-          action: `Freighter Vault #${vid.toString()} Initialized`,
+          action: `Freighter Vault #${vid.toString()} initialized`,
           detail: "Funded with 10.00 XLM on Testnet",
           txHash: initRes.txHash,
         });
       }
 
-      // Create fresh ephemeral agent + merchant keys in browser for x402 execution
       const agent = Keypair.random();
       const merchant = Keypair.random();
       agentKeyRef.current = agent;
@@ -428,7 +428,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       appendAudit({
         badge: "POLICY",
         actor: "owner",
-        action: "Delegated Browser Agent Registered",
+        action: "Delegated browser agent registered",
         detail: `Agent ${shortenAddress(agent.publicKey(), 6, 5)} authorized via Freighter`,
         txHash: regRes.txHash,
       });
@@ -473,8 +473,8 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         appendAudit({
           badge: "INIT",
           actor: "system",
-          action: `Attached Vault #${vid.toString()} (Read-Only)`,
-          detail: `Balance ${stroopsToXlm(loadedVault.balance, 2)} XLM · Frozen=${String(loadedVault.frozen)}`,
+          action: `Attached Vault #${vid.toString()} (read-only)`,
+          detail: `Balance ${stroopsToXlm(loadedVault.balance, 2)} XLM · frozen=${String(loadedVault.frozen)}`,
         });
       } catch (err) {
         const decoded = decodeContractError(err);
@@ -496,13 +496,13 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         appendAudit({
           badge: "DEPOSIT",
           actor: "owner",
-          action: "Vault Top-Up",
+          action: "Vault deposit",
           amountXlm: `+${stroopsToXlm(amount, 2)} XLM`,
           detail: `Confirmed on ledger #${res.ledger}`,
           txHash: res.txHash,
         });
         await refreshOnChainState();
-        showToast("ok", `Deposited ${stroopsToXlm(amount, 2)} XLM into Vault #${vault.id}`);
+        showToast("ok", `Deposited ${stroopsToXlm(amount, 2)} XLM`);
       } catch (err) {
         const decoded = decodeContractError(err);
         showToast("error", `${decoded.name}: ${decoded.message}`);
@@ -522,9 +522,9 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         appendAudit({
           badge: "WITHDRAW",
           actor: "owner",
-          action: vault.frozen ? "Emergency Withdraw (While Frozen)" : "Owner Withdraw",
+          action: vault.frozen ? "Emergency withdraw (while frozen)" : "Owner withdraw",
           amountXlm: `-${stroopsToXlm(amount, 2)} XLM`,
-          detail: `Confirmed on ledger #${res.ledger} · Returned to owner`,
+          detail: `Confirmed on ledger #${res.ledger}`,
           txHash: res.txHash,
         });
         await refreshOnChainState();
@@ -535,7 +535,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           badge: "REJECTED",
           actor: "owner",
           errorCode: decoded.code,
-          action: `Withdraw Rejected (${decoded.name})`,
+          action: `Withdraw blocked (${decoded.name})`,
           amountXlm: `${stroopsToXlm(amount, 2)} XLM`,
           detail: decoded.message,
         });
@@ -562,19 +562,19 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         appendAudit({
           badge: "POLICY",
           actor: "owner",
-          action: "Policy Updated On-Chain",
-          detail: `per_tx=${stroopsToXlm(params.perTxCap, 2)} · window=${stroopsToXlm(params.windowCap, 2)}/${params.windowSeconds}s · wl=${params.allowedRecipients.length || "ANY"}`,
+          action: "Policy updated on-chain",
+          detail: `${stroopsToXlm(params.perTxCap, 2)} XLM/tx · ${stroopsToXlm(params.windowCap, 2)} XLM/${params.windowSeconds}s`,
           txHash: res.txHash,
         });
         await refreshOnChainState();
-        showToast("ok", "Updated on-chain agent policy!");
+        showToast("ok", "Agent policy updated on-chain");
       } catch (err) {
         const decoded = decodeContractError(err);
         appendAudit({
           badge: "REJECTED",
           actor: "owner",
           errorCode: decoded.code,
-          action: `Policy Update Rejected (${decoded.name})`,
+          action: `Policy update blocked (${decoded.name})`,
           detail: decoded.message,
         });
         showToast("error", `${decoded.name}: ${decoded.message}`);
@@ -594,12 +594,12 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         appendAudit({
           badge: freeze ? "KILL SWITCH" : "UNFROZEN",
           actor: "owner",
-          action: freeze ? "Kill Switch Armed — Vault FROZEN" : "Vault Unfrozen — Agent Re-Armed",
-          detail: `set_frozen(${String(freeze)}) confirmed on ledger #${res.ledger}`,
+          action: freeze ? "Vault frozen via kill switch" : "Vault unfrozen",
+          detail: `set_frozen(${String(freeze)}) on ledger #${res.ledger}`,
           txHash: res.txHash,
         });
         await refreshOnChainState();
-        showToast(freeze ? "info" : "ok", freeze ? "KILL SWITCH ARMED: All agent spends blocked." : "Vault unfrozen.");
+        showToast(freeze ? "info" : "ok", freeze ? "Vault frozen — all agent spends blocked" : "Vault unfrozen");
       } catch (err) {
         const decoded = decodeContractError(err);
         showToast("error", `${decoded.name}: ${decoded.message}`);
@@ -618,12 +618,12 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       appendAudit({
         badge: "REVOKED",
         actor: "owner",
-        action: "Agent Key Revoked",
-        detail: `Agent ${shortenAddress(agentAddress, 6, 5)} blocked on-chain (#4 AgentRevoked)`,
+        action: "Agent key revoked",
+        detail: `${shortenAddress(agentAddress, 6, 5)} blocked (#4 AgentRevoked)`,
         txHash: res.txHash,
       });
       await refreshOnChainState();
-      showToast("info", "Agent revoked. Update policy to re-enable.");
+      showToast("info", "Agent revoked on-chain");
     } catch (err) {
       const decoded = decodeContractError(err);
       showToast("error", `${decoded.name}: ${decoded.message}`);
@@ -656,7 +656,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           phase: "402",
           title: `GET ${endpoint.path}`,
           status: "active",
-          detail: "Requesting paid resource without proof to trigger HTTP 402 challenge…",
+          detail: "Requesting paid resource to trigger HTTP 402 challenge…",
         });
 
         const challengeRes = await fetch(reqUrl, { cache: "no-store" });
@@ -669,23 +669,21 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         updateTrace(s1, {
           status: "ok",
           title: `HTTP 402 Payment Required (${challengeBody.amountFormatted})`,
-          detail: `Challenge issued · taskHash=${shortenAddress(challengeBody.taskHash, 10, 6)}`,
+          detail: `Challenge issued · task ${shortenAddress(challengeBody.taskHash, 8, 6)}`,
           json: {
             protocol: challengeBody.protocol,
             amount: challengeBody.amountFormatted,
             recipient: challengeBody.recipient,
             taskHash: challengeBody.taskHash,
-            expiresAt: challengeBody.expiresAt,
           },
         });
 
-        // Step 2: Autonomous agent signs Soroban agent_pay
         pushTrace({
           id: s2,
           phase: "SIGN",
-          title: `Soroban agent_pay(${challengeBody.amountFormatted})`,
+          title: `Soroban agent_pay (${challengeBody.amountFormatted})`,
           status: "active",
-          detail: `Signing with delegated Agent key (${shortenAddress(agentAddress, 5, 4)}) — Owner key NOT touched!`,
+          detail: `Signing with delegated agent key (${shortenAddress(agentAddress, 5, 4)})…`,
         });
 
         const payAmount = BigInt(challengeBody.amount);
@@ -700,20 +698,19 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
 
         updateTrace(s2, {
           status: "ok",
-          title: `On-Chain Settlement Confirmed (Ledger #${payRes.ledger})`,
-          detail: `PaymentReceipt stored under (vault=${vault.id.toString()}, task_hash=${shortenAddress(challengeBody.taskHash, 6, 4)})`,
+          title: `Settled on Stellar Testnet (Ledger #${payRes.ledger})`,
+          detail: `Receipt recorded under vault #${vault.id.toString()}`,
           txHash: payRes.txHash,
         });
 
         setLastTaskHash(challengeBody.taskHash);
 
-        // Step 3: Retry HTTP request with proof headers
         pushTrace({
           id: s3,
           phase: "VERIFY",
-          title: `Retry GET ${endpoint.path} with x402 Proof Headers`,
+          title: `Verify proof on Soroban RPC`,
           status: "active",
-          detail: "Server independently querying Soroban RPC getTransaction + get_receipt…",
+          detail: "Gateway checking getTransaction and get_receipt…",
         });
 
         const verifyRes = await fetch(reqUrl, {
@@ -738,17 +735,16 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
 
         updateTrace(s3, {
           status: "ok",
-          title: "Server RPC Verification Passed",
-          detail: `Matched recipient, XLM SAC token, amount (${verifyBody.verification.amountFormatted}) & task_hash`,
+          title: "RPC receipt verification passed",
+          detail: `Verified ${verifyBody.verification.amountFormatted} settlement to merchant`,
           txHash: payRes.txHash,
         });
 
         pushTrace({
           id: s4,
           phase: "200",
-          title: `HTTP 200 OK — Unlocked ${endpoint.title}`,
+          title: `HTTP 200 OK — ${endpoint.title} unlocked`,
           status: "ok",
-          detail: `Live payload delivered and proof bound to tx ${shortenAddress(payRes.txHash, 6, 5)}`,
           txHash: payRes.txHash,
         });
 
@@ -764,19 +760,19 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           actor: "agent",
           action: `x402 ${endpoint.title}`,
           amountXlm: `-${stroopsToXlm(payAmount, 2)} XLM`,
-          detail: `GET ${endpoint.path} → 200 OK · task=${shortenAddress(challengeBody.taskHash, 6, 4)}`,
+          detail: `GET ${endpoint.path} → 200 OK`,
           txHash: payRes.txHash,
           taskHash: challengeBody.taskHash,
         });
 
         await refreshOnChainState();
-        showToast("ok", `x402 unlocked ${endpoint.title} for ${challengeBody.amountFormatted}`);
+        showToast("ok", `Unlocked ${endpoint.title} for ${challengeBody.amountFormatted}`);
       } catch (err) {
         const decoded = decodeContractError(err);
         const failTitle =
           decoded.code !== null
-            ? `Soroban Rejected: Error(Contract, #${decoded.code}) ${decoded.name}`
-            : `Execution Halted: ${decoded.title}`;
+            ? `Blocked by Soroban · Error(Contract, #${decoded.code}) ${decoded.name}`
+            : `Execution halted: ${decoded.title}`;
 
         pushTrace({
           id: makeId("err"),
@@ -787,7 +783,6 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           json: decoded.code !== null ? { code: decoded.code, name: decoded.name } : undefined,
         });
 
-        // Mark any active trace step as error
         setTraceSteps((prev) =>
           prev.map((step) => (step.status === "active" ? { ...step, status: "error" } : step))
         );
@@ -796,7 +791,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           badge: "REJECTED",
           actor: "agent",
           errorCode: decoded.code,
-          action: `x402 Blocked: ${decoded.name}`,
+          action: `x402 blocked (${decoded.name})`,
           amountXlm: `${endpoint.priceXlm} XLM`,
           detail: `${endpoint.path} · ${decoded.message}`,
         });
@@ -821,7 +816,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     ]
   );
 
-  // ---- Adversarial Rogue Agent Attacks (Real Soroban RPC Calls) ----
+  // ---- Adversarial Rogue Agent Attacks ----
   const runAdversarialAttack = useCallback(
     async (opts: {
       id: string;
@@ -841,21 +836,21 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           pushTrace({
             id: freezeStep,
             phase: "SIGN",
-            title: "Pre-step: Arming Owner Kill Switch (set_frozen(true))",
+            title: "Arming owner kill switch (set_frozen(true))",
             status: "active",
-            detail: "Freezing vault on-chain before simulating rogue agent spend…",
+            detail: "Freezing vault on-chain before running attack…",
           });
           const frzRes = await client.setFrozen(vault.id, ownerAddress, true, getOwnerSigner());
           updateTrace(freezeStep, {
             status: "ok",
-            title: "Vault FROZEN on Stellar Testnet",
+            title: "Vault frozen on Stellar Testnet",
             detail: `Confirmed on ledger #${frzRes.ledger}`,
             txHash: frzRes.txHash,
           });
           appendAudit({
             badge: "KILL SWITCH",
             actor: "owner",
-            action: "Kill Switch Armed (Freeze & Attack)",
+            action: "Vault frozen (freeze & attack)",
             detail: `set_frozen(true) on ledger #${frzRes.ledger}`,
             txHash: frzRes.txHash,
           });
@@ -866,9 +861,9 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         pushTrace({
           id: atkStep,
           phase: "ATTACK",
-          title: `Rogue Agent Attack: ${opts.label}`,
+          title: `Simulating ${opts.label}`,
           status: "active",
-          detail: `Calling Soroban RPC agent_pay(${stroopsToXlm(opts.amountStroops, 2)} XLM → ${shortenAddress(opts.recipient, 6, 4)})`,
+          detail: `agent_pay(${stroopsToXlm(opts.amountStroops, 2)} XLM → ${shortenAddress(opts.recipient, 6, 4)})`,
         });
 
         const sim = await client.simulateAgentPay(
@@ -882,20 +877,20 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         if (sim.ok) {
           updateTrace(atkStep, {
             status: "ok",
-            title: "Simulation unexpectedly passed (check current policy caps/whitelist)",
-            detail: "Current on-chain policy permits this transfer.",
+            title: "Simulation permitted under current policy",
+            detail: "Tighten caps or whitelist to block this transfer.",
           });
-          showToast("info", "Policy currently allows that transfer — tighten caps or whitelist.");
+          showToast("info", "Current policy permits that transfer");
         } else if (sim.error) {
           const e = sim.error;
           updateTrace(atkStep, {
             status: "error",
-            title: `BLOCKED BY SOROBAN · Error(Contract, #${e.code ?? "?"}) ${e.name}`,
-            detail: e.message,
+            title: `Blocked by Soroban · Error(Contract, #${e.code ?? "?"}) ${e.name}`,
+            detail: `${e.message} — 0.00 XLM moved.`,
             json: {
               sorobanError: e.code !== null ? `HostError: Error(Contract, #${e.code})` : e.raw.slice(0, 200),
               variant: e.name,
-              fundsMoved: "0 XLM",
+              fundsMoved: "0.00 XLM",
               vaultId: vault.id.toString(),
               taskHash: opts.taskHash,
             },
@@ -905,19 +900,19 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             badge: "REJECTED",
             actor: "agent",
             errorCode: e.code,
-            action: `Attack Blocked: ${opts.label}`,
+            action: `Blocked: ${opts.label}`,
             amountXlm: `${stroopsToXlm(opts.amountStroops, 2)} XLM`,
-            detail: `Soroban Error(Contract, #${e.code ?? "?"}) ${e.name} — 0 XLM moved`,
+            detail: `Error(Contract, #${e.code ?? "?"}) ${e.name} — 0.00 XLM moved`,
             taskHash: opts.taskHash,
           });
-          showToast("ok", `Blocked on-chain! Error(Contract, #${e.code ?? "?"}) ${e.name}`);
+          showToast("ok", `Blocked on-chain · Error(Contract, #${e.code ?? "?"}) ${e.name}`);
         }
       } catch (err) {
         const decoded = decodeContractError(err);
         pushTrace({
           id: makeId("atk-err"),
           phase: "REJECT",
-          title: `Attack Rejected: ${decoded.name}`,
+          title: `Blocked: ${decoded.name}`,
           status: "error",
           detail: decoded.message,
         });
@@ -944,7 +939,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     const hash = await generateTaskHash(`attack:overlimit:${Date.now()}`);
     await runAdversarialAttack({
       id: "overlimit",
-      label: "Over-Limit Drain (5.0 XLM)",
+      label: "Over-limit drain (5.00 XLM)",
       recipient: merchantAddress,
       amountStroops: xlmToStroops(5),
       taskHash: hash,
@@ -956,7 +951,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     const hash = await generateTaskHash(`attack:rogue:${Date.now()}`);
     await runAdversarialAttack({
       id: "rogue",
-      label: `Rogue Recipient (${shortenAddress(attacker, 5, 4)})`,
+      label: `Rogue recipient (${shortenAddress(attacker, 5, 4)})`,
       recipient: attacker,
       amountStroops: xlmToStroops(1),
       taskHash: hash,
@@ -968,7 +963,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     const hash = await generateTaskHash(`attack:freeze:${Date.now()}`);
     await runAdversarialAttack({
       id: "freeze",
-      label: "Post-Freeze Spend (1.0 XLM)",
+      label: "Post-freeze spend (1.00 XLM)",
       recipient: merchantAddress,
       amountStroops: xlmToStroops(1),
       taskHash: hash,
@@ -980,7 +975,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     if (!merchantAddress || !lastTaskHash) return;
     await runAdversarialAttack({
       id: "replay",
-      label: `Replay Task Hash (${shortenAddress(lastTaskHash, 5, 4)})`,
+      label: `Replay task hash (${shortenAddress(lastTaskHash, 5, 4)})`,
       recipient: merchantAddress,
       amountStroops: xlmToStroops(1),
       taskHash: lastTaskHash,
@@ -995,6 +990,26 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     setTraceSteps([]);
     setUnlockedPayload(null);
   };
+
+  // Rolling window & status metrics for the Executive Header
+  const windowEnd = policy ? policy.windowStart + policy.windowSeconds : 0;
+  const windowExpired = policy ? nowSec >= windowEnd : false;
+  const effectiveWindowSpent = policy && !windowExpired ? policy.windowSpent : 0n;
+  const windowPct =
+    policy && policy.windowCap > 0n
+      ? Math.min(100, Number((effectiveWindowSpent * 10000n) / policy.windowCap) / 100)
+      : 0;
+  const windowRemainingSec = policy ? Math.max(0, windowEnd - nowSec) : 0;
+  const sessionExpired = policy ? nowSec > policy.expiresAt : false;
+  const sessionRemainingSec = policy ? Math.max(0, policy.expiresAt - nowSec) : 0;
+
+  const vaultStatus = vault?.frozen
+    ? "Frozen"
+    : policy?.revoked
+      ? "Revoked"
+      : sessionExpired
+        ? "Expired"
+        : "Active";
 
   return (
     <div className="min-h-screen">
@@ -1014,27 +1029,40 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         onResetToOnboarding={handleResetToOnboarding}
       />
 
-      {/* Toast Notification */}
-      {toast && (
-        <div className="fixed right-4 bottom-5 z-50 max-w-md">
-          <div
-            className={cn(
-              "flex items-center gap-2.5 rounded-md border px-4 py-3 font-mono text-xs shadow-2xl backdrop-blur-md",
-              toast.type === "ok" &&
-                "border-emerald-500/50 bg-[#071813]/95 text-emerald-200",
-              toast.type === "error" &&
-                "border-red-500/55 bg-[#1B0A0E]/95 text-red-200",
-              toast.type === "info" &&
-                "border-cyan-500/50 bg-[#07151C]/95 text-cyan-200"
-            )}
+      {/* Top-Center Floating Toast — never overlaps any control */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            initial={{ opacity: 0, y: -12, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.98 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="pointer-events-none fixed top-16 left-1/2 z-50 -translate-x-1/2 px-4"
           >
-            {toast.type === "ok" && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />}
-            {toast.type === "error" && <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />}
-            {toast.type === "info" && <RefreshCw className="h-4 w-4 shrink-0 text-cyan-400" />}
-            <span>{toast.text}</span>
-          </div>
-        </div>
-      )}
+            <div
+              className={cn(
+                "pointer-events-auto flex items-center gap-2.5 rounded-full border px-4 py-2 text-xs font-medium shadow-2xl backdrop-blur-xl",
+                toast.type === "ok" &&
+                  "border-white/[0.12] bg-[#161619]/95 text-white",
+                toast.type === "error" &&
+                  "border-red-500/35 bg-[#1C1113]/95 text-red-200",
+                toast.type === "info" &&
+                  "border-white/[0.12] bg-[#161619]/95 text-[#E4E4E7]"
+              )}
+            >
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 shrink-0 rounded-full",
+                  toast.type === "ok" && "bg-emerald-500",
+                  toast.type === "error" && "bg-red-500",
+                  toast.type === "info" && "bg-amber-400"
+                )}
+              />
+              <span>{toast.text}</span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {!vault ? (
         <OnboardingHero
@@ -1052,34 +1080,179 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           }}
         />
       ) : (
-        <main className="mx-auto max-w-[1520px] space-y-5 px-4 py-5 sm:px-6">
-          {/* Frozen Global Banner */}
-          {vault.frozen && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-500/60 bg-red-500/12 px-4 py-2.5 font-mono text-xs text-red-200">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 text-red-400" />
-                <span className="font-bold tracking-wider uppercase">
-                  KILL SWITCH ACTIVE:
-                </span>
-                <span>
-                  All delegated agent spends are blocked on-chain (#2 VaultFrozen). Owner emergency withdraw remains unlocked.
-                </span>
-              </div>
-              {walletMode !== "readonly" && (
-                <button
-                  type="button"
-                  disabled={busyAction !== null}
-                  onClick={() => handleToggleFreeze(false)}
-                  className="rounded border border-emerald-500/50 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
-                >
-                  Unfreeze Vault
-                </button>
-              )}
-            </div>
-          )}
+        <motion.main
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+          className="mx-auto max-w-[1360px] space-y-6 px-4 py-7 sm:px-6"
+        >
+          {/* Frozen Banner */}
+          <AnimatePresence>
+            {vault.frozen && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/30 bg-red-500/[0.08] px-5 py-3.5 text-xs text-red-200"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="h-2 w-2 rounded-full bg-red-500" />
+                  <span>
+                    <strong className="font-semibold text-white">Kill switch active.</strong>{" "}
+                    All agent spends are blocked on-chain (#2 VaultFrozen). Owner emergency withdraw remains unlocked.
+                  </span>
+                </div>
+                {walletMode !== "readonly" && (
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() => handleToggleFreeze(false)}
+                    className="rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-[#09090B] transition hover:bg-zinc-200 disabled:opacity-40"
+                  >
+                    Unfreeze vault
+                  </button>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-          {/* Split-Screen Mission Control */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+          {/* Executive Treasury Summary Strip */}
+          <section className="rounded-2xl border border-white/[0.08] bg-[#111113] p-6">
+            <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+              {/* Primary Balance */}
+              <div>
+                <div className="flex items-center gap-2.5 text-xs text-[#A1A1AA]">
+                  <span className="font-medium text-white">
+                    Vault #{vault.id.toString()}
+                  </span>
+                  <span className="text-white/20">·</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full",
+                        vaultStatus === "Active" && "bg-emerald-500",
+                        vaultStatus === "Frozen" && "bg-red-500",
+                        (vaultStatus === "Revoked" || vaultStatus === "Expired") &&
+                          "bg-amber-400"
+                      )}
+                    />
+                    <span
+                      className={cn(
+                        vaultStatus === "Frozen" && "text-red-300",
+                        vaultStatus === "Active" && "text-[#E4E4E7]"
+                      )}
+                    >
+                      {vaultStatus}
+                    </span>
+                  </span>
+                  <span className="text-white/20">·</span>
+                  <span className="font-mono text-[11px] text-[#71717A]">
+                    Native XLM SAC
+                  </span>
+                </div>
+
+                <div className="mt-2 flex items-baseline gap-2.5">
+                  <span className="text-4xl font-semibold tracking-[-0.04em] tabular-nums text-white sm:text-[42px]">
+                    {stroopsToXlm(vault.balance, 2)}
+                  </span>
+                  <span className="text-base font-medium text-[#71717A]">XLM</span>
+                </div>
+              </div>
+
+              {/* Key Metrics & Kill Switch */}
+              <div className="flex flex-wrap items-center gap-6 lg:gap-8">
+                {policy && (
+                  <>
+                    <div className="min-w-[160px]">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-[#71717A]">Window burn</span>
+                        <span className="font-mono tabular-nums text-[#A1A1AA]">
+                          {stroopsToXlm(effectiveWindowSpent, 2)} /{" "}
+                          {stroopsToXlm(policy.windowCap, 2)}
+                        </span>
+                      </div>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                        <motion.div
+                          initial={{ width: 0 }}
+                          animate={{
+                            width: `${Math.max(windowPct, effectiveWindowSpent > 0n ? 3 : 0)}%`,
+                          }}
+                          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                          className={cn(
+                            "h-full rounded-full",
+                            windowPct >= 85
+                              ? "bg-red-500"
+                              : windowPct >= 60
+                                ? "bg-amber-400"
+                                : "bg-white"
+                          )}
+                        />
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] tabular-nums text-[#71717A]">
+                        <span>{windowPct.toFixed(0)}%</span>
+                        <span>
+                          {windowExpired
+                            ? "Resets next tx"
+                            : `Resets ${formatDuration(windowRemainingSec)}`}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="hidden h-10 w-px bg-white/[0.06] sm:block" />
+
+                    <div className="grid grid-cols-2 gap-6 text-xs">
+                      <div>
+                        <div className="text-[#71717A]">Lifetime spent</div>
+                        <div className="mt-1 font-mono text-sm font-medium tabular-nums text-white">
+                          {stroopsToXlm(policy.totalSpent, 2)} XLM
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[#71717A]">
+                          {policy.txCount} verified tx{policy.txCount === 1 ? "" : "s"}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[#71717A]">Session TTL</div>
+                        <div
+                          className={cn(
+                            "mt-1 font-mono text-sm font-medium tabular-nums",
+                            sessionExpired ? "text-red-400" : "text-white"
+                          )}
+                        >
+                          {sessionExpired ? "Expired" : formatDuration(sessionRemainingSec)}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[#71717A]">
+                          Cap {stroopsToXlm(policy.perTxCap, 2)}/tx
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {walletMode !== "readonly" && (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.985 }}
+                    disabled={busyAction !== null}
+                    onClick={() => handleToggleFreeze(!vault.frozen)}
+                    className={cn(
+                      "inline-flex h-10 items-center justify-center gap-2 rounded-xl border px-4 text-xs font-medium transition disabled:opacity-40",
+                      vault.frozen
+                        ? "border-white bg-white text-[#09090B] hover:bg-zinc-200"
+                        : "border-red-500/35 bg-red-500/10 text-red-300 hover:border-red-500/55 hover:bg-red-500/15"
+                    )}
+                  >
+                    {busyAction === "freeze" && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    )}
+                    {vault.frozen ? "Unfreeze vault" : "Freeze vault"}
+                  </motion.button>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* Split-Screen Workspace */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
             <div className="lg:col-span-5">
               <OwnerPolicyPanel
                 vault={vault}
@@ -1091,7 +1264,6 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                 onDeposit={handleDeposit}
                 onWithdraw={handleWithdraw}
                 onUpdatePolicy={handleUpdatePolicy}
-                onToggleFreeze={handleToggleFreeze}
                 onRevokeAgent={handleRevokeAgent}
               />
             </div>
@@ -1116,41 +1288,29 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             </div>
           </div>
 
-          {/* Full-width Audit Log */}
+          {/* Activity Ledger */}
           <AuditLogPanel
             entries={auditEntries}
             explorerBaseUrl={config.explorerBaseUrl}
           />
 
-          {/* Footer metadata */}
-          <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1B2537] pt-4 pb-6 font-mono text-[10px] text-[#556580]">
-            <span>
-              AEGIS · Stellar Hacks: Full Orbit · Source:{" "}
-              {config.contractSource === "env"
-                ? "ENV"
-                : config.contractSource === "manifest"
-                  ? "deployments/testnet.json"
-                  : "UNSET"}
-            </span>
+          {/* Quiet Footer */}
+          <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-5 pb-8 text-xs text-[#71717A]">
+            <span>Aegis · Stellar Testnet</span>
             {activeContractId && (
               <a
-                href={explorerTxUrl("", config.explorerBaseUrl).replace(/\/tx\/$/, `/contract/${activeContractId}`)}
+                href={explorerContractUrl(activeContractId, config.explorerBaseUrl)}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-cyan-400/80 hover:text-cyan-300"
+                className="inline-flex items-center gap-1 font-mono text-[11px] text-[#71717A] transition hover:text-white"
               >
-                Contract {activeContractId}
-                <ExternalLink className="h-2.5 w-2.5" />
+                {activeContractId}
+                <ArrowUpRight className="h-3 w-3" />
               </a>
             )}
           </footer>
-        </main>
+        </motion.main>
       )}
     </div>
   );
-}
-
-// Local helper alias avoiding extra import noise in MissionControl
-function cn(...inputs: Array<string | false | null | undefined>): string {
-  return inputs.filter(Boolean).join(" ");
 }

@@ -1,14 +1,8 @@
 "use client";
 
 import React from "react";
-import {
-  Activity,
-  ExternalLink,
-  Eye,
-  FlaskConical,
-  RefreshCw,
-  Wallet,
-} from "lucide-react";
+import { motion } from "framer-motion";
+import { ArrowUpRight, RefreshCw } from "lucide-react";
 import {
   explorerContractUrl,
   shortenAddress,
@@ -30,37 +24,37 @@ interface TopStatusBarProps {
   onResetToOnboarding: () => void;
 }
 
-export function AegisShieldMark({ className }: { className?: string }) {
+export function AegisMark({ className }: { className?: string }) {
   return (
     <svg
-      viewBox="0 0 32 32"
+      viewBox="0 0 24 24"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
       aria-hidden="true"
     >
       <path
-        d="M16 2.5L27 7V15.5C27 22.4 22.2 27.6 16 29.8C9.8 27.6 5 22.4 5 15.5V7L16 2.5Z"
-        fill="rgba(6,182,212,0.12)"
-        stroke="#06B6D4"
-        strokeWidth="1.75"
+        d="M12 2.25L20 5.6V11.8C20 16.95 16.55 20.85 12 22.25C7.45 20.85 4 16.95 4 11.8V5.6L12 2.25Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
       />
       <path
-        d="M16 7.5L22.5 10.2V15.2C22.5 19.3 19.7 22.6 16 24.1C12.3 22.6 9.5 19.3 9.5 15.2V10.2L16 7.5Z"
-        fill="rgba(16,185,129,0.16)"
-        stroke="#10B981"
-        strokeWidth="1.35"
-      />
-      <path
-        d="M13 16.2L15.1 18.3L19.4 13.6"
-        stroke="#E8EEF8"
-        strokeWidth="2"
+        d="M9.25 12.1L11.15 14L15 9.85"
+        stroke="currentColor"
+        strokeWidth="1.6"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
     </svg>
   );
 }
+
+const MODES: Array<{ id: WalletMode; label: string }> = [
+  { id: "sandbox", label: "Sandbox" },
+  { id: "freighter", label: "Freighter" },
+  { id: "readonly", label: "Inspect" },
+];
 
 export function TopStatusBar({
   config,
@@ -79,117 +73,83 @@ export function TopStatusBar({
     : null;
 
   return (
-    <header className="sticky top-0 z-40 border-b border-[#1B2537] bg-[#06090F]/90 backdrop-blur-md">
-      <div className="mx-auto flex max-w-[1520px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+    <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#09090B]/85 backdrop-blur-xl">
+      <div className="mx-auto flex h-14 max-w-[1360px] items-center justify-between gap-4 px-4 sm:px-6">
         {/* Brand */}
         <button
           type="button"
           onClick={onResetToOnboarding}
-          className="group flex items-center gap-3 text-left focus:outline-none"
-          title="Return to Vault Onboarding"
+          className="group flex items-center gap-2.5 text-left focus:outline-none"
+          title="Return to overview"
         >
-          <AegisShieldMark className="h-8 w-8 shrink-0 transition-transform group-hover:scale-105" />
-          <div className="leading-tight">
-            <div className="flex items-center gap-2">
-              <span className="text-lg font-bold tracking-[0.14em] text-[#E8EEF8]">
-                AEGIS
-              </span>
-              <span className="rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wider text-cyan-300">
-                x402 v1
-              </span>
-            </div>
-            <p className="font-mono text-[10px] tracking-[0.08em] text-[#556580] uppercase">
-              Soroban Policy Vault Terminal
-            </p>
-          </div>
+          <AegisMark className="h-5 w-5 text-white transition-opacity group-hover:opacity-80" />
+          <span className="text-[15px] font-semibold tracking-[-0.02em] text-white">
+            Aegis
+          </span>
         </button>
 
-        {/* Live Telemetry Badges */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Network + Ledger */}
-          <div className="flex items-center gap-2 rounded border border-[#1B2537] bg-[#0C121D] px-2.5 py-1.5 font-mono text-[11px]">
+        {/* Right Controls & Telemetry */}
+        <div className="flex items-center gap-3 sm:gap-4">
+          {/* Quiet Live Network Indicator */}
+          <div className="hidden items-center gap-2 text-xs text-[#A1A1AA] md:flex">
             <span
               className={cn(
-                "h-2 w-2 rounded-full",
-                isFrozen
-                  ? "bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)]"
-                  : "bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.75)]"
+                "h-1.5 w-1.5 rounded-full",
+                isFrozen ? "bg-red-500" : "bg-emerald-500"
               )}
             />
-            <span className="font-semibold text-[#E8EEF8]">TESTNET</span>
-            <span className="text-[#27344C]">|</span>
-            <Activity className="h-3 w-3 text-cyan-400" />
-            <span className="text-[#8B9BB4]">
+            <span className="font-medium text-[#FAFAFA]">Testnet</span>
+            <span className="text-white/20">/</span>
+            <span className="font-mono text-[11px] tabular-nums text-[#71717A]">
               {ledgerInfo
                 ? `#${ledgerInfo.sequence.toLocaleString()} · P${ledgerInfo.protocolVersion}`
-                : "SYNCING…"}
+                : "Syncing…"}
             </span>
           </div>
 
-          {/* Contract ID link */}
-          {config.contractId ? (
+          {/* Contract Link */}
+          {config.contractId && (
             <a
               href={contractUrl ?? "#"}
               target="_blank"
               rel="noreferrer"
-              className="flex items-center gap-1.5 rounded border border-cyan-500/30 bg-cyan-500/8 px-2.5 py-1.5 font-mono text-[11px] text-cyan-300 transition hover:border-cyan-400/60 hover:bg-cyan-500/15"
-              title={`Open Aegis Contract ${config.contractId} on Stellar Expert`}
+              className="hidden items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.02] px-2.5 py-1 font-mono text-[11px] text-[#A1A1AA] transition hover:border-white/[0.16] hover:text-white lg:inline-flex"
+              title={`View contract ${config.contractId} on Stellar Expert`}
             >
-              <span className="text-[#8B9BB4]">CONTRACT:</span>
-              <span className="font-semibold">
-                {shortenAddress(config.contractId, 5, 5)}
-              </span>
-              <ExternalLink className="h-3 w-3 opacity-80" />
+              <span>{shortenAddress(config.contractId, 6, 5)}</span>
+              <ArrowUpRight className="h-3 w-3 text-[#71717A]" />
             </a>
-          ) : (
-            <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 font-mono text-[11px] text-amber-300">
-              CONTRACT UNSET
-            </span>
           )}
 
-          {/* Wallet Mode Switcher */}
-          <div className="flex items-center rounded border border-[#1B2537] bg-[#0C121D] p-0.5 font-mono text-[11px]">
-            <button
-              type="button"
-              onClick={() => onSelectMode("sandbox")}
-              className={cn(
-                "flex items-center gap-1.5 rounded px-2.5 py-1 transition",
-                walletMode === "sandbox"
-                  ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40"
-                  : "text-[#8B9BB4] hover:text-[#E8EEF8]"
-              )}
-            >
-              <FlaskConical className="h-3 w-3" />
-              <span className="hidden sm:inline">Sandbox</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectMode("freighter")}
-              className={cn(
-                "flex items-center gap-1.5 rounded px-2.5 py-1 transition",
-                walletMode === "freighter"
-                  ? "bg-cyan-500/15 text-cyan-300 ring-1 ring-cyan-500/40"
-                  : "text-[#8B9BB4] hover:text-[#E8EEF8]"
-              )}
-            >
-              <Wallet className="h-3 w-3" />
-              <span className="hidden sm:inline">
-                {freighterAddress ? shortenAddress(freighterAddress, 4, 3) : "Freighter"}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectMode("readonly")}
-              className={cn(
-                "flex items-center gap-1.5 rounded px-2.5 py-1 transition",
-                walletMode === "readonly"
-                  ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/40"
-                  : "text-[#8B9BB4] hover:text-[#E8EEF8]"
-              )}
-            >
-              <Eye className="h-3 w-3" />
-              <span className="hidden sm:inline">Inspect</span>
-            </button>
+          {/* Segmented Mode Switcher */}
+          <div className="relative flex items-center rounded-lg border border-white/[0.08] bg-[#111113] p-0.5 text-xs">
+            {MODES.map((m) => {
+              const active = walletMode === m.id;
+              const label =
+                m.id === "freighter" && freighterAddress
+                  ? shortenAddress(freighterAddress, 4, 3)
+                  : m.label;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onSelectMode(m.id)}
+                  className={cn(
+                    "relative z-10 rounded-md px-2.5 py-1 font-medium transition-colors",
+                    active ? "text-white" : "text-[#71717A] hover:text-[#A1A1AA]"
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="topbar-mode-pill"
+                      transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                      className="absolute inset-0 -z-10 rounded-md bg-white/[0.1]"
+                    />
+                  )}
+                  {label}
+                </button>
+              );
+            })}
           </div>
 
           {hasSession && (
@@ -197,8 +157,8 @@ export function TopStatusBar({
               type="button"
               disabled={isBusy}
               onClick={onRefreshState}
-              className="flex h-8 w-8 items-center justify-center rounded border border-[#1B2537] bg-[#0C121D] text-[#8B9BB4] transition hover:border-cyan-500/40 hover:text-cyan-300 disabled:opacity-40"
-              title="Refresh vault & policy from Soroban RPC"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-[#111113] text-[#A1A1AA] transition hover:border-white/[0.16] hover:text-white disabled:opacity-40"
+              title="Sync on-chain state"
             >
               <RefreshCw className={cn("h-3.5 w-3.5", isBusy && "animate-spin")} />
             </button>

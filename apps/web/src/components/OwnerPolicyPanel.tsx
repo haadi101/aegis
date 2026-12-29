@@ -1,26 +1,17 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { motion } from "framer-motion";
 import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Ban,
+  ArrowUpRight,
   Check,
   Copy,
-  ExternalLink,
-  Flame,
   Loader2,
   Plus,
-  Power,
-  Shield,
-  ShieldAlert,
-  ShieldCheck,
-  Trash2,
   X,
 } from "lucide-react";
 import {
   explorerAccountUrl,
-  formatDuration,
   shortenAddress,
   stroopsToXlm,
   xlmToStroops,
@@ -45,7 +36,6 @@ interface OwnerPolicyPanelProps {
     allowedRecipients: string[];
     expiresAt: number;
   }) => void;
-  onToggleFreeze: (freeze: boolean) => void;
   onRevokeAgent: () => void;
 }
 
@@ -59,7 +49,6 @@ export function OwnerPolicyPanel({
   onDeposit,
   onWithdraw,
   onUpdatePolicy,
-  onToggleFreeze,
   onRevokeAgent,
 }: OwnerPolicyPanelProps) {
   const isReadOnly = walletMode === "readonly";
@@ -74,14 +63,7 @@ export function OwnerPolicyPanel({
   const [ttlHours, setTtlHours] = useState("24");
   const [whitelist, setWhitelist] = useState<string[]>([]);
   const [newRecipient, setNewRecipient] = useState("");
-  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
-  useEffect(() => {
-    const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  // Sync form fields from on-chain policy when loaded/updated
   useEffect(() => {
     if (!policy) return;
     setPerTxXlm(stroopsToXlm(policy.perTxCap, 4));
@@ -105,26 +87,6 @@ export function OwnerPolicyPanel({
     setTimeout(() => setCopiedKey(null), 1400);
   };
 
-  // Rolling window calculations
-  const windowEnd = policy ? policy.windowStart + policy.windowSeconds : 0;
-  const windowExpired = policy ? nowSec >= windowEnd : false;
-  const effectiveWindowSpent = policy && !windowExpired ? policy.windowSpent : 0n;
-  const windowPct =
-    policy && policy.windowCap > 0n
-      ? Math.min(100, Number((effectiveWindowSpent * 10000n) / policy.windowCap) / 100)
-      : 0;
-  const windowRemainingSec = policy ? Math.max(0, windowEnd - nowSec) : 0;
-  const sessionExpired = policy ? nowSec > policy.expiresAt : false;
-  const sessionRemainingSec = policy ? Math.max(0, policy.expiresAt - nowSec) : 0;
-
-  const statusLabel = vault.frozen
-    ? "FROZEN"
-    : policy?.revoked
-      ? "REVOKED"
-      : sessionExpired
-        ? "EXPIRED"
-        : "ACTIVE";
-
   const handleAddRecipient = () => {
     const trimmed = newRecipient.trim();
     if (!trimmed.startsWith("G") || whitelist.includes(trimmed)) return;
@@ -147,351 +109,126 @@ export function OwnerPolicyPanel({
     });
   };
 
-  const renderAddrRow = (label: string, addr: string | null, accent?: string) => {
-    if (!addr) return null;
-    return (
-      <div className="flex items-center justify-between gap-2 rounded border border-[#141D2C] bg-[#06090F] px-2.5 py-1.5 font-mono text-[11px]">
-        <span className="text-[10px] tracking-wider text-[#556580] uppercase">{label}</span>
-        <div className="flex items-center gap-1.5">
-          <span className={cn("text-[#E8EEF8]", accent)}>{shortenAddress(addr, 6, 5)}</span>
-          <button
-            type="button"
-            onClick={() => copyAddr(label, addr)}
-            className="text-[#556580] transition hover:text-[#E8EEF8]"
-            title={`Copy ${label} address`}
-          >
-            {copiedKey === label ? (
-              <Check className="h-3 w-3 text-emerald-400" />
-            ) : (
-              <Copy className="h-3 w-3" />
-            )}
-          </button>
-          <a
-            href={explorerAccountUrl(addr, explorerBaseUrl)}
-            target="_blank"
-            rel="noreferrer"
-            className="text-[#556580] transition hover:text-cyan-400"
-            title={`Open ${label} on Stellar Expert`}
-          >
-            <ExternalLink className="h-3 w-3" />
-          </a>
-        </div>
-      </div>
-    );
-  };
+  const counterparties = [
+    { label: "Owner", addr: vault.owner },
+    { label: "Agent", addr: policy?.agent ?? null },
+    { label: "Merchant", addr: merchantAddress },
+  ].filter((row): row is { label: string; addr: string } => Boolean(row.addr));
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* Vault Overview Card */}
-      <section
-        className={cn(
-          "rounded-lg p-4 transition-colors",
-          vault.frozen ? "panel-surface-crimson" : "panel-surface"
-        )}
-      >
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-2">
-              <Shield
-                className={cn(
-                  "h-4 w-4",
-                  vault.frozen ? "text-red-400" : "text-emerald-400"
-                )}
+    <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111113] divide-y divide-white/[0.06]">
+      {/* Liquidity Transfer Section */}
+      {!isReadOnly && (
+        <section className="p-5 sm:p-6">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-medium text-white">Vault liquidity</h2>
+            {vault.frozen && (
+              <span className="text-xs text-amber-400">
+                Emergency withdraw active
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <div className="relative flex-1">
+              <input
+                type="number"
+                min="0.1"
+                step="0.5"
+                value={transferAmount}
+                onChange={(e) => setTransferAmount(e.target.value)}
+                aria-label="Transfer amount in XLM"
+                className="h-10 w-full rounded-xl border border-white/[0.08] bg-[#09090B] pr-12 pl-3.5 font-mono text-sm tabular-nums text-white focus:border-white/25 focus:outline-none"
               />
-              <span className="font-mono text-xs font-semibold tracking-wider text-[#E8EEF8] uppercase">
-                Owner Treasury · Vault #{vault.id.toString()}
+              <span className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 font-mono text-xs text-[#71717A]">
+                XLM
               </span>
             </div>
-            <p className="mt-0.5 font-mono text-[10px] text-[#556580]">
-              Token: Native XLM SAC ({shortenAddress(vault.token, 5, 4)})
-            </p>
-          </div>
-
-          <span
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-mono text-[10px] font-bold tracking-wider",
-              statusLabel === "ACTIVE" &&
-                "border-emerald-500/45 bg-emerald-500/15 text-emerald-300",
-              statusLabel === "FROZEN" &&
-                "frozen-ring border-red-500/70 bg-red-500/20 text-red-200",
-              (statusLabel === "REVOKED" || statusLabel === "EXPIRED") &&
-                "border-amber-500/50 bg-amber-500/15 text-amber-200"
-            )}
-          >
-            <span
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.985 }}
+              disabled={busyAction !== null}
+              onClick={() => onDeposit(xlmToStroops(transferAmount))}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-white px-4 text-xs font-medium text-[#09090B] transition hover:bg-zinc-200 disabled:opacity-40"
+            >
+              {busyAction === "deposit" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Deposit
+            </motion.button>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.985 }}
+              disabled={busyAction !== null}
+              onClick={() => onWithdraw(xlmToStroops(transferAmount))}
               className={cn(
-                "h-1.5 w-1.5 rounded-full",
-                statusLabel === "ACTIVE" && "bg-emerald-400",
-                statusLabel === "FROZEN" && "bg-red-400",
-                (statusLabel === "REVOKED" || statusLabel === "EXPIRED") && "bg-amber-400"
+                "inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border px-4 text-xs font-medium transition disabled:opacity-40",
+                vault.frozen
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/15"
+                  : "border-white/[0.1] bg-transparent text-[#FAFAFA] hover:border-white/[0.2] hover:bg-white/[0.04]"
               )}
-            />
-            {statusLabel}
-          </span>
-        </div>
-
-        {/* Balance Hero */}
-        <div className="mb-4 flex items-end justify-between rounded-md border border-[#1B2537] bg-[#06090F] px-3.5 py-3">
-          <div>
-            <div className="font-mono text-[10px] tracking-wider text-[#556580] uppercase">
-              On-Chain Vault Balance
-            </div>
-            <div className="mt-0.5 font-mono text-2xl font-bold tracking-tight text-[#E8EEF8] sm:text-3xl">
-              {stroopsToXlm(vault.balance, 2)}{" "}
-              <span className="text-sm font-medium text-cyan-400">XLM</span>
-            </div>
+            >
+              {busyAction === "withdraw" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {vault.frozen ? "Emergency withdraw" : "Withdraw"}
+            </motion.button>
           </div>
-          {policy && (
-            <div className="text-right font-mono text-[11px]">
-              <div className="text-[#556580]">LIFETIME SPENT</div>
-              <div className="font-semibold text-emerald-300">
-                {stroopsToXlm(policy.totalSpent, 2)} XLM
-              </div>
-              <div className="text-[10px] text-[#556580]">
-                {policy.txCount} verified tx{policy.txCount === 1 ? "" : "s"}
-              </div>
-            </div>
-          )}
-        </div>
+        </section>
+      )}
 
-        {/* Addresses */}
-        <div className="space-y-1.5">
-          {renderAddrRow("Owner", vault.owner, "text-cyan-300")}
-          {policy && renderAddrRow("Agent", policy.agent, "text-emerald-300")}
-          {renderAddrRow("Merchant", merchantAddress, "text-amber-300")}
-        </div>
-
-        {/* Quick Deposit / Emergency Withdraw */}
-        {!isReadOnly && (
-          <div className="mt-4 border-t border-[#1B2537] pt-3.5">
-            <div className="mb-2 flex items-center justify-between font-mono text-[10px] tracking-wider text-[#8B9BB4] uppercase">
-              <span>Vault Liquidity</span>
-              {vault.frozen && (
-                <span className="text-amber-300">
-                  Withdraw works even while FROZEN
+      {/* Counterparties */}
+      <section className="p-5 sm:p-6">
+        <h2 className="mb-3 text-sm font-medium text-white">Accounts</h2>
+        <div className="divide-y divide-white/[0.05]">
+          {counterparties.map(({ label, addr }) => (
+            <div
+              key={label}
+              className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0 text-xs"
+            >
+              <span className="text-[#71717A]">{label}</span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[#E4E4E7]">
+                  {shortenAddress(addr, 6, 5)}
                 </span>
-              )}
-            </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <div className="relative flex-1">
-                <input
-                  type="number"
-                  min="0.1"
-                  step="0.5"
-                  value={transferAmount}
-                  onChange={(e) => setTransferAmount(e.target.value)}
-                  className="w-full rounded border border-[#1B2537] bg-[#06090F] py-2 pr-12 pl-3 font-mono text-xs text-[#E8EEF8] focus:border-cyan-500/60 focus:outline-none"
-                />
-                <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[10px] text-[#556580]">
-                  XLM
-                </span>
+                <button
+                  type="button"
+                  onClick={() => copyAddr(label, addr)}
+                  className="text-[#71717A] transition hover:text-white"
+                  title={`Copy ${label} address`}
+                >
+                  {copiedKey === label ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                <a
+                  href={explorerAccountUrl(addr, explorerBaseUrl)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[#71717A] transition hover:text-white"
+                  title={`Open ${label} on Stellar Expert`}
+                >
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </a>
               </div>
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                onClick={() => onDeposit(xlmToStroops(transferAmount))}
-                className="flex items-center justify-center gap-1.5 rounded border border-emerald-500/40 bg-emerald-500/12 px-3 py-2 font-mono text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/20 disabled:opacity-45"
-              >
-                {busyAction === "deposit" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <ArrowDownToLine className="h-3.5 w-3.5" />
-                )}
-                Deposit
-              </button>
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                onClick={() => onWithdraw(xlmToStroops(transferAmount))}
-                className={cn(
-                  "flex items-center justify-center gap-1.5 rounded border px-3 py-2 font-mono text-[11px] font-semibold transition disabled:opacity-45",
-                  vault.frozen
-                    ? "border-amber-500/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
-                    : "border-[#27344C] bg-[#101827] text-[#E8EEF8] hover:border-amber-500/45 hover:text-amber-300"
-                )}
-              >
-                {busyAction === "withdraw" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <ArrowUpFromLine className="h-3.5 w-3.5" />
-                )}
-                {vault.frozen ? "Emergency Withdraw" : "Withdraw"}
-              </button>
             </div>
-          </div>
-        )}
+          ))}
+        </div>
       </section>
 
-      {/* Rolling Window Burn Bar */}
+      {/* Policy Guardrails Form */}
       {policy && (
-        <section className="panel-surface rounded-lg p-4">
-          <div className="mb-2 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Flame
-                className={cn(
-                  "h-4 w-4",
-                  windowPct >= 85
-                    ? "text-red-400"
-                    : windowPct >= 60
-                      ? "text-amber-400"
-                      : "text-cyan-400"
-                )}
-              />
-              <span className="font-mono text-xs font-semibold tracking-wider text-[#E8EEF8] uppercase">
-                Rolling Window Burn
-              </span>
-            </div>
-            <span className="font-mono text-[11px] text-[#8B9BB4]">
-              {windowExpired
-                ? "Window resets next tx"
-                : `Resets in ${formatDuration(windowRemainingSec)}`}
-            </span>
-          </div>
-
-          <div className="mb-2 flex items-baseline justify-between font-mono text-xs">
-            <span className="font-semibold text-[#E8EEF8]">
-              {stroopsToXlm(effectiveWindowSpent, 2)}{" "}
-              <span className="text-[#556580]">
-                / {stroopsToXlm(policy.windowCap, 2)} XLM
-              </span>
-            </span>
-            <span
-              className={cn(
-                "text-[11px] font-semibold",
-                windowPct >= 85
-                  ? "text-red-400"
-                  : windowPct >= 60
-                    ? "text-amber-400"
-                    : "text-emerald-400"
-              )}
-            >
-              {windowPct.toFixed(1)}% utilized
-            </span>
-          </div>
-
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#06090F] ring-1 ring-[#1B2537]">
-            <div
-              className={cn(
-                "h-full rounded-full transition-all duration-500",
-                windowPct >= 85
-                  ? "bg-gradient-to-r from-amber-500 to-red-500"
-                  : windowPct >= 60
-                    ? "bg-gradient-to-r from-cyan-500 to-amber-400"
-                    : "bg-gradient-to-r from-emerald-500 to-cyan-400"
-              )}
-              style={{ width: `${Math.max(windowPct, effectiveWindowSpent > 0n ? 3 : 0)}%` }}
-            />
-          </div>
-
-          <div className="mt-2.5 grid grid-cols-3 gap-2 font-mono text-[10px]">
-            <div className="rounded bg-[#06090F] px-2.5 py-1.5">
-              <div className="text-[#556580]">PER-TX CAP</div>
-              <div className="font-semibold text-[#E8EEF8]">
-                {stroopsToXlm(policy.perTxCap, 2)} XLM
-              </div>
-            </div>
-            <div className="rounded bg-[#06090F] px-2.5 py-1.5">
-              <div className="text-[#556580]">WINDOW</div>
-              <div className="font-semibold text-[#E8EEF8]">
-                {policy.windowSeconds}s
-              </div>
-            </div>
-            <div className="rounded bg-[#06090F] px-2.5 py-1.5">
-              <div className="text-[#556580]">SESSION TTL</div>
-              <div
-                className={cn(
-                  "font-semibold",
-                  sessionExpired ? "text-red-400" : "text-emerald-300"
-                )}
-              >
-                {sessionExpired ? "EXPIRED" : formatDuration(sessionRemainingSec)}
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* KILL SWITCH & REVOKE */}
-      {!isReadOnly && (
-        <section
-          className={cn(
-            "rounded-lg p-4",
-            vault.frozen ? "panel-surface-crimson" : "panel-surface"
-          )}
-        >
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              {vault.frozen ? (
-                <ShieldAlert className="h-4 w-4 text-red-400" />
-              ) : (
-                <Power className="h-4 w-4 text-red-400" />
-              )}
-              <span className="font-mono text-xs font-semibold tracking-wider text-[#E8EEF8] uppercase">
-                Emergency Kill Switch
-              </span>
-            </div>
-            <span className="font-mono text-[10px] text-[#556580]">
-              set_frozen({vault.frozen ? "false" : "true"})
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => onToggleFreeze(!vault.frozen)}
-              className={cn(
-                "flex items-center justify-center gap-2 rounded-md px-4 py-3 font-mono text-xs font-bold tracking-wider uppercase transition disabled:opacity-50 sm:col-span-2",
-                vault.frozen
-                  ? "border border-emerald-500/60 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
-                  : "border border-red-500/70 bg-red-500/18 text-red-200 shadow-[0_0_24px_rgba(239,68,68,0.2)] hover:bg-red-500/30"
-              )}
-            >
-              {busyAction === "freeze" ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : vault.frozen ? (
-                <ShieldCheck className="h-4 w-4" />
-              ) : (
-                <ShieldAlert className="h-4 w-4" />
-              )}
-              {vault.frozen ? "Unfreeze Vault" : "Freeze Vault Now"}
-            </button>
-
-            <button
-              type="button"
-              disabled={busyAction !== null || !policy || policy.revoked}
-              onClick={onRevokeAgent}
-              className="flex items-center justify-center gap-1.5 rounded-md border border-[#27344C] bg-[#06090F] px-3 py-3 font-mono text-[11px] font-semibold text-red-300 transition hover:border-red-500/50 hover:bg-red-500/10 disabled:opacity-40"
-              title="Permanently block agent until owner re-enables via update_policy"
-            >
-              {busyAction === "revoke" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Ban className="h-3.5 w-3.5" />
-              )}
-              {policy?.revoked ? "Revoked" : "Revoke Agent"}
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* Editable Policy Form */}
-      {policy && (
-        <section className="panel-surface rounded-lg p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="font-mono text-xs font-semibold tracking-wider text-[#E8EEF8] uppercase">
-              On-Chain Agent Policy
-            </span>
-            <span className="font-mono text-[10px] text-cyan-400">
+        <section className="p-5 sm:p-6">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-sm font-medium text-white">Policy guardrails</h2>
+            <span className="font-mono text-[11px] text-[#71717A]">
               update_policy()
             </span>
           </div>
 
-          <form onSubmit={handlePolicySubmit} className="space-y-3">
-            <div className="grid grid-cols-2 gap-2.5">
+          <form onSubmit={handlePolicySubmit} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block font-mono text-[10px] text-[#8B9BB4] uppercase">
-                  Per-Tx Cap (XLM)
+                <label className="mb-1.5 block text-xs text-[#A1A1AA]">
+                  Per-tx cap (XLM)
                 </label>
                 <input
                   disabled={isReadOnly}
@@ -500,12 +237,12 @@ export function OwnerPolicyPanel({
                   min="0.1"
                   value={perTxXlm}
                   onChange={(e) => setPerTxXlm(e.target.value)}
-                  className="w-full rounded border border-[#1B2537] bg-[#06090F] px-2.5 py-2 font-mono text-xs text-[#E8EEF8] focus:border-cyan-500/60 focus:outline-none disabled:opacity-60"
+                  className="h-9 w-full rounded-xl border border-white/[0.08] bg-[#09090B] px-3 font-mono text-xs tabular-nums text-white focus:border-white/25 focus:outline-none disabled:opacity-50"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-mono text-[10px] text-[#8B9BB4] uppercase">
-                  Window Cap (XLM)
+                <label className="mb-1.5 block text-xs text-[#A1A1AA]">
+                  Window cap (XLM)
                 </label>
                 <input
                   disabled={isReadOnly}
@@ -514,11 +251,11 @@ export function OwnerPolicyPanel({
                   min="0.1"
                   value={windowCapXlm}
                   onChange={(e) => setWindowCapXlm(e.target.value)}
-                  className="w-full rounded border border-[#1B2537] bg-[#06090F] px-2.5 py-2 font-mono text-xs text-[#E8EEF8] focus:border-cyan-500/60 focus:outline-none disabled:opacity-60"
+                  className="h-9 w-full rounded-xl border border-white/[0.08] bg-[#09090B] px-3 font-mono text-xs tabular-nums text-white focus:border-white/25 focus:outline-none disabled:opacity-50"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-mono text-[10px] text-[#8B9BB4] uppercase">
+                <label className="mb-1.5 block text-xs text-[#A1A1AA]">
                   Window (seconds)
                 </label>
                 <input
@@ -527,12 +264,12 @@ export function OwnerPolicyPanel({
                   min="10"
                   value={windowSeconds}
                   onChange={(e) => setWindowSeconds(e.target.value)}
-                  className="w-full rounded border border-[#1B2537] bg-[#06090F] px-2.5 py-2 font-mono text-xs text-[#E8EEF8] focus:border-cyan-500/60 focus:outline-none disabled:opacity-60"
+                  className="h-9 w-full rounded-xl border border-white/[0.08] bg-[#09090B] px-3 font-mono text-xs tabular-nums text-white focus:border-white/25 focus:outline-none disabled:opacity-50"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-mono text-[10px] text-[#8B9BB4] uppercase">
-                  Session TTL (hrs)
+                <label className="mb-1.5 block text-xs text-[#A1A1AA]">
+                  Session TTL (hours)
                 </label>
                 <input
                   disabled={isReadOnly}
@@ -540,70 +277,72 @@ export function OwnerPolicyPanel({
                   min="1"
                   value={ttlHours}
                   onChange={(e) => setTtlHours(e.target.value)}
-                  className="w-full rounded border border-[#1B2537] bg-[#06090F] px-2.5 py-2 font-mono text-xs text-[#E8EEF8] focus:border-cyan-500/60 focus:outline-none disabled:opacity-60"
+                  className="h-9 w-full rounded-xl border border-white/[0.08] bg-[#09090B] px-3 font-mono text-xs tabular-nums text-white focus:border-white/25 focus:outline-none disabled:opacity-50"
                 />
               </div>
             </div>
 
-            {/* Whitelisted Recipients */}
+            {/* Recipient Whitelist */}
             <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label className="font-mono text-[10px] text-[#8B9BB4] uppercase">
-                  Whitelisted Recipients
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-xs text-[#A1A1AA]">
+                  Allowed recipients
                 </label>
-                <span className="font-mono text-[10px] text-[#556580]">
-                  {whitelist.length === 0 ? "Empty = allow any" : `${whitelist.length} allowed`}
+                <span className="text-[11px] text-[#71717A]">
+                  {whitelist.length === 0 ? "Any address" : `${whitelist.length} whitelisted`}
                 </span>
               </div>
-              <div className="space-y-1.5">
+
+              <div className="space-y-2">
                 {whitelist.map((addr) => (
                   <div
                     key={addr}
-                    className="flex items-center justify-between rounded border border-[#1B2537] bg-[#06090F] px-2.5 py-1.5 font-mono text-[11px]"
+                    className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#09090B] px-3 py-2 font-mono text-xs"
                   >
-                    <span className="text-emerald-300">
+                    <span className="text-[#E4E4E7]">
                       {shortenAddress(addr, 8, 6)}
                       {merchantAddress === addr && (
-                        <span className="ml-2 text-[9px] text-[#556580]">(MERCHANT)</span>
+                        <span className="ml-2 font-sans text-[11px] text-[#71717A]">
+                          Merchant
+                        </span>
                       )}
                     </span>
                     {!isReadOnly && (
                       <button
                         type="button"
                         onClick={() => setWhitelist((prev) => prev.filter((a) => a !== addr))}
-                        className="text-[#556580] transition hover:text-red-400"
+                        className="text-[#71717A] transition hover:text-red-400"
                         title="Remove recipient"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <X className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>
                 ))}
+
                 {!isReadOnly && (
-                  <div className="flex gap-1.5">
+                  <div className="flex gap-2">
                     <input
                       value={newRecipient}
                       onChange={(e) => setNewRecipient(e.target.value)}
-                      placeholder="Add G... address"
-                      className="flex-1 rounded border border-[#1B2537] bg-[#06090F] px-2.5 py-1.5 font-mono text-[11px] text-[#E8EEF8] focus:border-cyan-500/60 focus:outline-none"
+                      placeholder="Add G… Stellar address"
+                      className="h-9 flex-1 rounded-xl border border-white/[0.08] bg-[#09090B] px-3 font-mono text-xs text-white placeholder:text-[#52525B] focus:border-white/25 focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={handleAddRecipient}
-                      className="flex items-center gap-1 rounded border border-[#27344C] bg-[#101827] px-2.5 py-1.5 font-mono text-[10px] text-[#E8EEF8] hover:border-cyan-500/50"
+                      className="inline-flex h-9 items-center gap-1 rounded-xl border border-white/[0.1] px-3 text-xs font-medium text-[#FAFAFA] transition hover:border-white/[0.2] hover:bg-white/[0.04]"
                     >
-                      <Plus className="h-3 w-3" />
+                      <Plus className="h-3.5 w-3.5" />
                       Add
                     </button>
                     {merchantAddress && !whitelist.includes(merchantAddress) && (
                       <button
                         type="button"
                         onClick={() => setWhitelist((prev) => [...prev, merchantAddress])}
-                        className="rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-1.5 font-mono text-[10px] text-emerald-300"
-                        title="Re-add Merchant"
+                        className="h-9 rounded-xl border border-white/[0.1] px-2.5 text-xs text-[#A1A1AA] transition hover:text-white"
                       >
-                        <X className="hidden" />
-                        +Merchant
+                        + Merchant
                       </button>
                     )}
                   </div>
@@ -612,18 +351,32 @@ export function OwnerPolicyPanel({
             </div>
 
             {!isReadOnly && (
-              <button
-                type="submit"
-                disabled={busyAction !== null}
-                className="flex w-full items-center justify-center gap-2 rounded-md border border-cyan-500/50 bg-cyan-500/15 px-4 py-2.5 font-mono text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-50"
-              >
-                {busyAction === "policy" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                )}
-                {policy.revoked ? "Apply Policy & Re-Enable Agent" : "Apply On-Chain Policy"}
-              </button>
+              <div className="flex items-center gap-2.5 pt-1">
+                <motion.button
+                  type="submit"
+                  whileTap={{ scale: 0.99 }}
+                  disabled={busyAction !== null}
+                  className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-white px-4 text-xs font-medium text-[#09090B] transition hover:bg-zinc-200 disabled:opacity-40"
+                >
+                  {busyAction === "policy" && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  )}
+                  {policy.revoked ? "Apply policy & re-enable" : "Apply policy"}
+                </motion.button>
+
+                <button
+                  type="button"
+                  disabled={busyAction !== null || policy.revoked}
+                  onClick={onRevokeAgent}
+                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] px-3.5 text-xs font-medium text-[#A1A1AA] transition hover:border-red-500/40 hover:bg-red-500/[0.08] hover:text-red-300 disabled:opacity-40"
+                  title="Revoke delegated agent key on-chain"
+                >
+                  {busyAction === "revoke" && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  )}
+                  {policy.revoked ? "Revoked" : "Revoke"}
+                </button>
+              </div>
             )}
           </form>
         </section>
