@@ -116,7 +116,7 @@ export function TopStatusBar({
               className="hidden items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.02] px-2.5 py-1 font-mono text-[11px] text-[#A1A1AA] transition hover:border-white/[0.16] hover:text-white lg:inline-flex"
               title={`View contract ${config.contractId} on Stellar Expert`}
             >
-              <span>{shortenAddress(config.contractId, 6, 5)}</span>
+              <span>{shortenAddress(config.contractId, 6, 4)}</span>
               <ArrowUpRight className="h-3 w-3 text-[#71717A]" />
             </a>
           )}

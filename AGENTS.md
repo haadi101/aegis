@@ -5,9 +5,9 @@ Canonical reference for contributors and AI agents working in this monorepo.
 ## Source of Truth
 - **Contract & HTTP 402 Protocol Spec:** [docs/CONTRACT_SPEC.md](docs/CONTRACT_SPEC.md)
 - **Testnet Deployment Manifest (no secrets):** `deployments/testnet.json`
-- **Public Contract ID (Testnet):** [`CABBITMSHYN7FVXTQWDVDPRKILFHMAV3GDSTGGHRLI45UY73ALGGUCKH`](https://stellar.expert/explorer/testnet/contract/CABBITMSHYN7FVXTQWDVDPRKILFHMAV3GDSTGGHRLI45UY73ALGGUCKH)
+- **Public Contract ID (Testnet):** [`CCMWCBYHPAVPSCBDGQUC5AH6CQ2SV4UWES4ORUBV4UEFX4YEQU6EKNWW`](https://stellar.expert/explorer/testnet/contract/CCMWCBYHPAVPSCBDGQUC5AH6CQ2SV4UWES4ORUBV4UEFX4YEQU6EKNWW)
 - **Live Demo URL:** [https://aegis-stellar-olive.vercel.app](https://aegis-stellar-olive.vercel.app)
-- **Verified QA Test Counts:** `cargo test` 11/11 · `@aegis/sdk` 12/12 · `@aegis/gateway` 3/3 · `@aegis/mcp-server` 1/1 · `scripts/verify-e2e.mjs` 15/15 (live Testnet)
+- **Verified QA Test Counts:** `cargo test` 14/14 · `@aegis/sdk` 12/12 · `@aegis/gateway` 3/3 · `@aegis/mcp-server` 1/1 · `scripts/verify-e2e.mjs` 15/15 (live Testnet)
 
 ## Repository Map
 | Path | Purpose |
@@ -60,8 +60,8 @@ node scripts/verify-e2e.mjs --secret-scan-only
    - `persistent()` storage for vaults, agent policies, receipts, and owner vault lists with `BUMP_THRESHOLD = 17280` and `BUMP_AMOUNT = 518400` ledgers.
    - `instance()` storage for `NextVaultId` (starting at `1`).
 6. **HTTP 402 (`aegis-x402-v1`) Verification**:
-   - Challenge uses stateless HMAC-SHA256 (`AEGIS_CHALLENGE_SECRET` or ephemeral dev secret).
-   - Gateway validates challenge signature/expiry/endpoint/taskHash, checks replay guard, calls `getTransaction(txHash)` (`SUCCESS`), and simulates read-only `get_receipt(vault_id, task_hash)` verifying `recipient`, `token`, `amount >= requiredAmount`, and `task_hash`.
+   - Challenge uses stateless HMAC-SHA256 (`AEGIS_CHALLENGE_SECRET` or CSPRNG `crypto.randomBytes(32)` per-runtime fallback). No `?recipient=` query override — always bills `AEGIS_MERCHANT_ADDRESS`.
+   - Gateway validates challenge signature/expiry/endpoint/taskHash/recipient/contractId, checks replay guard (per-instance in-memory on Vercel serverless; on-chain `TaskHashReplayed #11` prevents double-settlement permanently), calls `getTransaction(txHash)` (`SUCCESS`), verifies the emitted Aegis `agent_pay` `ContractEvent`, and simulates read-only `get_receipt(vault_id, task_hash)` verifying `recipient`, `token`, `amount >= requiredAmount`, and `task_hash`.
    - Retry headers: `X-Aegis-Tx-Hash`, `X-Aegis-Vault-Id`, `X-Aegis-Task-Hash`, `X-Aegis-Challenge`.
 7. **Secrets & Evidence Discipline**:
    - Never commit `.env`, `.stellar/`, private keys, or Stellar secret keys (`S[A-Z2-7]{55}`).

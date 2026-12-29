@@ -190,12 +190,15 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     };
   }, [activeContractId, config.nativeXlmSac, config.rpcUrl]);
 
-  const appendAudit = useCallback((entry: Omit<AuditEntry, "id" | "timestamp">) => {
-    setAuditEntries((prev) => [
-      { id: makeId("aud"), timestamp: nowTime(), ...entry },
-      ...prev,
-    ]);
-  }, []);
+  const appendAudit = useCallback(
+    (entry: Omit<AuditEntry, "id" | "timestamp"> & { timestamp?: string }) => {
+      setAuditEntries((prev) => [
+        { id: makeId("aud"), timestamp: entry.timestamp ?? nowTime(), ...entry },
+        ...prev,
+      ]);
+    },
+    []
+  );
 
   const pushBalancePoint = useCallback(
     (label: string, balanceStroops: bigint, delta?: string) => {
@@ -300,8 +303,18 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     try {
       const owner = Keypair.random();
       const agent = Keypair.random();
-      const merchant = Keypair.random();
-      sandboxKeysRef.current = { owner, agent, merchant };
+      const configuredMerchant = config.defaultMerchantAddress?.trim() || "";
+      const usingServerMerchant = /^G[A-Z2-7]{55}$/.test(configuredMerchant);
+      const merchantFallback = usingServerMerchant ? null : Keypair.random();
+      const merchantAddr = usingServerMerchant
+        ? configuredMerchant
+        : merchantFallback!.publicKey();
+
+      sandboxKeysRef.current = {
+        owner,
+        agent,
+        merchant: merchantFallback ?? owner,
+      };
       agentKeyRef.current = agent;
       patchStep("keys", {
         status: "done",
@@ -312,14 +325,18 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       await Promise.all([
         fundWithFriendbot(owner.publicKey()),
         fundWithFriendbot(agent.publicKey()),
-        fundWithFriendbot(merchant.publicKey()),
+        ...(merchantFallback ? [fundWithFriendbot(merchantFallback.publicKey())] : []),
       ]);
-      patchStep("fund", { status: "done", detail: "3 Testnet accounts funded" });
+      patchStep("fund", {
+        status: "done",
+        detail: merchantFallback ? "3 Testnet accounts funded" : "Owner & Agent funded via Friendbot",
+      });
 
       const ownerSigner = keypairSigner(owner);
 
       patchStep("init", { status: "active", detail: "Submitting init(owner, XLM_SAC)…" });
       const initRes = await client.initVault(owner.publicKey(), config.nativeXlmSac, ownerSigner);
+      const initTime = shortTime();
       const newVaultId = initRes.returnValue;
       patchStep("init", {
         status: "done",
@@ -330,6 +347,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       patchStep("deposit", { status: "active", detail: "Depositing 10.00 XLM…" });
       const depAmount = xlmToStroops(10);
       const depRes = await client.deposit(newVaultId, owner.publicKey(), depAmount, ownerSigner);
+      const depTime = shortTime();
       patchStep("deposit", {
         status: "done",
         detail: "10.00 XLM deposited",
@@ -346,11 +364,12 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           perTxCap: xlmToStroops(2),
           windowCap: xlmToStroops(5),
           windowSeconds: 3600,
-          allowedRecipients: [merchant.publicKey()],
+          allowedRecipients: [merchantAddr],
           expiresAt,
         },
         ownerSigner
       );
+      const regTime = shortTime();
       patchStep("policy", {
         status: "done",
         detail: "2.00 XLM/tx · 5.00 XLM/hr · 24h TTL",
@@ -359,19 +378,20 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
 
       setOwnerAddress(owner.publicKey());
       setAgentAddress(agent.publicKey());
-      setMerchantAddress(merchant.publicKey());
+      setMerchantAddress(merchantAddr);
       setWalletMode("sandbox");
       setTotalDeposited(depAmount);
       setBalanceHistory([
         { label: "Init", value: 0 },
         { label: "Deposit", value: 10, delta: "+10.00 XLM" },
-        { label: shortTime(), value: 10 },
+        { label: depTime, value: 10 },
       ]);
       setActiveNav("home");
 
       appendAudit({
         badge: "INIT",
         actor: "owner",
+        timestamp: initTime,
         action: `Vault #${newVaultId.toString()} initialized`,
         detail: `Owner ${shortenAddress(owner.publicKey(), 6, 4)}`,
         txHash: initRes.txHash,
@@ -379,6 +399,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       appendAudit({
         badge: "DEPOSIT",
         actor: "owner",
+        timestamp: depTime,
         action: "Initial vault deposit",
         amountXlm: "+10.00 XLM",
         detail: "Native XLM SAC transferred into Aegis vault",
@@ -387,8 +408,9 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       appendAudit({
         badge: "POLICY",
         actor: "owner",
+        timestamp: regTime,
         action: "Agent policy registered",
-        detail: `2.00 XLM/tx · 5.00 XLM/3600s · whitelist=[${shortenAddress(merchant.publicKey(), 5, 4)}]`,
+        detail: `2.00 XLM/tx · 5.00 XLM/3600s · whitelist=[${shortenAddress(merchantAddr, 6, 4)}]`,
         txHash: regRes.txHash,
       });
 
@@ -403,7 +425,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     } finally {
       setIsInitializing(false);
     }
-  }, [client, config.nativeXlmSac, appendAudit, refreshOnChainState, showToast]);
+  }, [client, config.nativeXlmSac, config.defaultMerchantAddress, appendAudit, refreshOnChainState, showToast]);
 
   // ---- 2. Connect Freighter Wallet ----
   const handleConnectFreighter = useCallback(async () => {
@@ -569,7 +591,11 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       try {
         const res = await client.deposit(vault.id, ownerAddress, amount, getOwnerSigner());
         const fmt = `+${stroopsToXlm(amount, 2)} XLM`;
+        const nowLabel = shortTime();
+        const optimisticBal = vault.balance + amount;
         setTotalDeposited((prev) => prev + amount);
+        setVault((prev) => (prev ? { ...prev, balance: optimisticBal } : prev));
+        pushBalancePoint(nowLabel, optimisticBal, fmt);
         appendAudit({
           badge: "DEPOSIT",
           actor: "owner",
@@ -578,16 +604,16 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           detail: `Confirmed on ledger #${res.ledger}`,
           txHash: res.txHash,
         });
-        await refreshOnChainState(undefined, undefined, undefined, shortTime(), fmt);
         showToast("ok", `Deposited ${stroopsToXlm(amount, 2)} XLM`);
+        setBusyAction(null);
+        void refreshOnChainState();
       } catch (err) {
         const decoded = decodeContractError(err);
         showToast("error", `${decoded.name}: ${decoded.message}`);
-      } finally {
         setBusyAction(null);
       }
     },
-    [client, vault, ownerAddress, getOwnerSigner, appendAudit, refreshOnChainState, showToast]
+    [client, vault, ownerAddress, getOwnerSigner, pushBalancePoint, appendAudit, refreshOnChainState, showToast]
   );
 
   const handleWithdraw = useCallback(
@@ -597,6 +623,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       try {
         const res = await client.withdraw(vault.id, ownerAddress, ownerAddress, amount, getOwnerSigner());
         const fmt = `-${stroopsToXlm(amount, 2)} XLM`;
+        const nowLabel = shortTime();
+        const optimisticBal = vault.balance > amount ? vault.balance - amount : 0n;
+        setVault((prev) => (prev ? { ...prev, balance: optimisticBal } : prev));
+        pushBalancePoint(nowLabel, optimisticBal, fmt);
         appendAudit({
           badge: "WITHDRAW",
           actor: "owner",
@@ -605,8 +635,9 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           detail: `Confirmed on ledger #${res.ledger}`,
           txHash: res.txHash,
         });
-        await refreshOnChainState(undefined, undefined, undefined, shortTime(), fmt);
         showToast("ok", `Withdrew ${stroopsToXlm(amount, 2)} XLM to owner wallet`);
+        setBusyAction(null);
+        void refreshOnChainState();
       } catch (err) {
         const decoded = decodeContractError(err);
         appendAudit({
@@ -618,11 +649,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           detail: decoded.message,
         });
         showToast("error", `${decoded.name}: ${decoded.message}`);
-      } finally {
         setBusyAction(null);
       }
     },
-    [client, vault, ownerAddress, getOwnerSigner, appendAudit, refreshOnChainState, showToast]
+    [client, vault, ownerAddress, getOwnerSigner, pushBalancePoint, appendAudit, refreshOnChainState, showToast]
   );
 
   const handleUpdatePolicy = useCallback(
@@ -669,6 +699,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       setBusyAction("freeze");
       try {
         const res = await client.setFrozen(vault.id, ownerAddress, freeze, getOwnerSigner());
+        setVault((prev) => (prev ? { ...prev, frozen: freeze } : prev));
         appendAudit({
           badge: freeze ? "KILL SWITCH" : "UNFROZEN",
           actor: "owner",
@@ -676,12 +707,12 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           detail: `set_frozen(${String(freeze)}) on ledger #${res.ledger}`,
           txHash: res.txHash,
         });
-        await refreshOnChainState();
         showToast(freeze ? "info" : "ok", freeze ? "Vault frozen — all agent spends blocked" : "Vault unfrozen");
+        setBusyAction(null);
+        void refreshOnChainState();
       } catch (err) {
         const decoded = decodeContractError(err);
         showToast("error", `${decoded.name}: ${decoded.message}`);
-      } finally {
         setBusyAction(null);
       }
     },
@@ -721,7 +752,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       const baseUrl = config.gatewayUrl
         ? `${config.gatewayUrl.replace(/\/$/, "")}${endpoint.path}`
         : endpoint.path;
-      const reqUrl = `${baseUrl}?recipient=${encodeURIComponent(merchantAddress)}`;
+      const reqUrl = baseUrl;
 
       const s1 = makeId("t1");
       const s2 = makeId("t2");
@@ -834,6 +865,21 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         });
 
         const fmt = `-${stroopsToXlm(payAmount, 2)} XLM`;
+        const nowLabel = shortTime();
+        const optimisticBal = vault.balance > payAmount ? vault.balance - payAmount : 0n;
+        setVault((prev) => (prev ? { ...prev, balance: optimisticBal } : prev));
+        setPolicy((prev) =>
+          prev
+            ? {
+                ...prev,
+                windowSpent: prev.windowSpent + payAmount,
+                totalSpent: prev.totalSpent + payAmount,
+                txCount: prev.txCount + 1,
+              }
+            : prev
+        );
+        pushBalancePoint(nowLabel, optimisticBal, fmt);
+
         appendAudit({
           badge: "VERIFIED",
           actor: "agent",
@@ -844,8 +890,9 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           taskHash: challengeBody.taskHash,
         });
 
-        await refreshOnChainState(undefined, undefined, undefined, shortTime(), fmt);
         showToast("ok", `Unlocked ${endpoint.title} for ${challengeBody.amountFormatted}`);
+        setBusyAction(null);
+        void refreshOnChainState();
       } catch (err) {
         const decoded = decodeContractError(err);
         const failTitle =
@@ -876,7 +923,6 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         });
 
         showToast("error", failTitle);
-      } finally {
         setBusyAction(null);
       }
     },
@@ -887,6 +933,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       merchantAddress,
       config.gatewayUrl,
       getAgentSigner,
+      pushBalancePoint,
       pushTrace,
       updateTrace,
       appendAudit,
@@ -984,7 +1031,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             detail: `Error(Contract, #${e.code ?? "?"}) ${e.name} — 0.00 XLM moved`,
             taskHash: opts.taskHash,
           });
-          showToast("ok", `Blocked on-chain · Error(Contract, #${e.code ?? "?"}) ${e.name}`);
+          showToast(
+            "error",
+            `Blocked by Soroban RPC Simulation · Error(Contract, #${e.code ?? "?"}) ${e.name}`
+          );
         }
       } catch (err) {
         const decoded = decodeContractError(err);
@@ -1294,7 +1344,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
 
             <span className="hidden items-center gap-2 md:inline-flex">
               <span className="font-mono text-[11px] text-[#5F6577]">
-                Contract {shortenAddress(activeContractId, 6, 5)}
+                Contract {shortenAddress(activeContractId, 6, 4)}
               </span>
               <span className="text-[#DFE3EB]">·</span>
               <span className="font-mono text-[11px] tabular-nums">
@@ -1438,13 +1488,15 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             <div className="no-scrollbar -mx-4 mt-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
               <motion.button
                 type="button"
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.97 }}
+                whileHover={vault.frozen ? undefined : { y: -1 }}
+                whileTap={vault.frozen ? undefined : { scale: 0.97 }}
+                disabled={vault.frozen}
+                title={vault.frozen ? "Vault is frozen — unfreeze to run x402 payments" : undefined}
                 onClick={() => setActiveNav("x402")}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[#5466F9] px-4 text-[13px] font-medium text-white shadow-[0_2px_8px_rgba(84,102,249,0.28)] transition hover:bg-[#4556E8]"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[#5466F9] px-4 text-[13px] font-medium text-white shadow-[0_2px_8px_rgba(84,102,249,0.28)] transition hover:bg-[#4556E8] disabled:cursor-not-allowed disabled:bg-[#B8BFC9] disabled:shadow-none"
               >
                 <Send className="h-3.5 w-3.5" />
-                <span>Pay &amp; Fetch</span>
+                <span>{vault.frozen ? "Frozen" : "Pay & Fetch"}</span>
               </motion.button>
 
               {walletMode !== "readonly" && (

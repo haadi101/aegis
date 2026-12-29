@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import {
+  Address,
   BASE_FEE,
   Contract,
   Keypair,
@@ -44,10 +45,10 @@ interface ChallengePayload {
   expiresAt: number;
 }
 
-// Ephemeral dev fallback generated once per server runtime if AEGIS_CHALLENGE_SECRET is unset
+// Cryptographically random fallback per runtime instance if AEGIS_CHALLENGE_SECRET is unset
 const EPHEMERAL_FALLBACK_SECRET =
-  process.env.AEGIS_CHALLENGE_SECRET ||
-  crypto.createHash("sha256").update(`aegis-web-dev:${process.cwd()}:x402-v1`).digest("hex");
+  process.env.AEGIS_CHALLENGE_SECRET?.trim() ||
+  crypto.randomBytes(32).toString("hex");
 
 // In-memory replay guards scoped to server process (contract also enforces on-chain TaskHashReplayed #11)
 const redeemedTaskKeys = new Set<string>();
@@ -176,7 +177,11 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 4500): Promise<T
   }
 }
 
-async function buildLivePayload(endpointId: PaidEndpointSpec["id"], config: PublicAppConfig) {
+async function buildLivePayload(
+  endpointId: PaidEndpointSpec["id"],
+  config: PublicAppConfig,
+  targetContractId?: string
+) {
   const server = new rpc.Server(config.rpcUrl, { allowHttp: config.rpcUrl.startsWith("http://") });
   const generatedAt = new Date().toISOString();
 
@@ -217,24 +222,53 @@ async function buildLivePayload(endpointId: PaidEndpointSpec["id"], config: Publ
   }
 
   if (endpointId === "contract-risk") {
-    const latestLedger = await server.getLatestLedger().catch(() => null);
+    const requested = targetContractId?.trim() || "";
+    const inspectedContract = /^C[A-Z2-7]{55}$/.test(requested)
+      ? requested
+      : config.contractId;
+
+    let latestLedger: { sequence: number; protocolVersion: number } | null = null;
+    let wasmDetected = false;
+    let wasmBytesLength: number | null = null;
+    let wasmSha256: string | null = null;
+    let rpcError: string | null = null;
+
+    try {
+      const ledger = await server.getLatestLedger();
+      latestLedger = {
+        sequence: ledger.sequence,
+        protocolVersion: Number(ledger.protocolVersion),
+      };
+      if (inspectedContract && /^C[A-Z2-7]{55}$/.test(inspectedContract)) {
+        const wasm = await server.getContractWasmByContractId(inspectedContract);
+        if (wasm && wasm.byteLength > 0) {
+          wasmDetected = true;
+          wasmBytesLength = wasm.byteLength;
+          wasmSha256 = crypto.createHash("sha256").update(wasm).digest("hex");
+        }
+      }
+    } catch (err) {
+      rpcError = err instanceof Error ? err.message : String(err);
+    }
+
     return {
       feed: "contract-risk",
+      source: rpcError ? "partial" : "live",
       generatedAt,
-      contractId: config.contractId,
-      wasmHash: config.wasmHash,
       network: config.network,
+      inspectedContractId: inspectedContract,
       inspectedAtLedger: latestLedger?.sequence ?? null,
       protocolVersion: latestLedger?.protocolVersion ?? null,
-      riskScore: "LOW (14 / 100)",
-      controls: [
-        { name: "Owner Auth Isolation", status: "ENFORCED", detail: "Agent key never holds owner signing authority." },
-        { name: "Per-Tx & Rolling Window Caps", status: "ENFORCED", detail: "Deterministic Soroban host rejections (#7, #9)." },
-        { name: "Recipient Whitelist", status: "ENFORCED", detail: "On-chain allowed_recipients guard (#8)." },
-        { name: "Anti-Replay Receipts", status: "ENFORCED", detail: "Persistent (vault_id, task_hash) uniqueness (#11)." },
-        { name: "Emergency Kill Switch", status: "ENFORCED", detail: "Freeze blocks agent_pay (#2) while withdraw stays live." },
-      ],
-      recommendation: "Keep session TTL <= 24h and restrict allowed_recipients to audited x402 merchant addresses.",
+      wasmDetected,
+      wasmBytesLength,
+      wasmSha256,
+      matchesManifestHash:
+        Boolean(wasmSha256 && config.wasmHash) &&
+        wasmSha256 === config.wasmHash?.toLowerCase(),
+      rpcError,
+      summary: wasmDetected
+        ? `Live Soroban RPC inspection confirmed ${wasmBytesLength?.toLocaleString()} bytes deployed WASM (sha256 ${wasmSha256?.slice(0, 12)}…) at ledger #${latestLedger?.sequence ?? "?"}.`
+        : "Contract WASM could not be fetched from Soroban RPC.",
     };
   }
 
@@ -269,6 +303,92 @@ async function buildLivePayload(endpointId: PaidEndpointSpec["id"], config: Publ
   };
 }
 
+function extractContractEvents(txRes: unknown): xdr.ContractEvent[] {
+  const events: xdr.ContractEvent[] = [];
+  const res = txRes as {
+    events?: { contractEventsXdr?: unknown };
+    resultMetaXdr?: unknown;
+  };
+  const rawList = res?.events?.contractEventsXdr;
+  if (Array.isArray(rawList)) {
+    for (const entry of rawList) {
+      if (Array.isArray(entry)) {
+        for (const inner of entry) {
+          if (inner && typeof (inner as xdr.ContractEvent).contractId === "function") {
+            events.push(inner as xdr.ContractEvent);
+          }
+        }
+      } else if (entry && typeof (entry as xdr.ContractEvent).contractId === "function") {
+        events.push(entry as xdr.ContractEvent);
+      }
+    }
+  }
+  const meta = res?.resultMetaXdr as {
+    switch?: () => { name: string };
+    v3?: () => { sorobanMeta?: () => { events?: () => xdr.ContractEvent[] } | null };
+    v4?: () => { operations?: () => Array<{ events?: () => xdr.ContractEvent[] }> };
+  } | null;
+  if (events.length === 0 && meta && typeof meta.switch === "function") {
+    const sw = meta.switch().name;
+    if (sw === "v3") {
+      const evs = meta.v3?.().sorobanMeta?.()?.events?.();
+      if (Array.isArray(evs)) events.push(...evs);
+    } else if (sw === "v4") {
+      const ops = meta.v4?.().operations?.() ?? [];
+      for (const op of ops) {
+        const evs = op.events?.();
+        if (Array.isArray(evs)) events.push(...evs);
+      }
+    }
+  }
+  return events;
+}
+
+function verifyTxEmittedAgentPay(
+  txRes: unknown,
+  params: {
+    contractId: string;
+    vaultId: string;
+    taskHash: string;
+    expectedRecipient: string;
+    expectedToken: string;
+    requiredAmount: bigint;
+  }
+): { valid: true } | { valid: false; error: string } {
+  const events = extractContractEvents(txRes);
+  if (events.length === 0) {
+    return { valid: false, error: "Transaction contains no Soroban contract events matching agent_pay" };
+  }
+  const targetVaultId = BigInt(params.vaultId);
+  for (const ev of events) {
+    try {
+      const rawCid = ev.contractId();
+      if (!rawCid) continue;
+      if (Address.contract(Buffer.from(rawCid as unknown as Uint8Array)).toString() !== params.contractId) continue;
+      const body = ev.body().v0();
+      const topics = body.topics().map((t) => scValToNative(t));
+      if (topics.length < 2 || String(topics[0]) !== "agent_pay") continue;
+      if (BigInt(String(topics[1])) !== targetVaultId) continue;
+      const data = scValToNative(body.data()) as Record<string, unknown> | null;
+      if (!data || typeof data !== "object") continue;
+      if (
+        bufferToHex(data.task_hash) === params.taskHash &&
+        String(data.recipient ?? "") === params.expectedRecipient &&
+        String(data.token ?? "") === params.expectedToken &&
+        BigInt(String(data.amount ?? "0")) >= params.requiredAmount
+      ) {
+        return { valid: true };
+      }
+    } catch {
+      // Skip non-matching events
+    }
+  }
+  return {
+    valid: false,
+    error: `Transaction did not emit a matching agent_pay event from ${params.contractId} for vault #${params.vaultId}`,
+  };
+}
+
 export async function handlePaidEndpoint(
   request: Request,
   endpointId: PaidEndpointSpec["id"]
@@ -280,12 +400,17 @@ export async function handlePaidEndpoint(
 
   const config = getServerConfig();
   const url = new URL(request.url);
-  const queryRecipient = url.searchParams.get("recipient")?.trim() || "";
-  const recipient = queryRecipient.startsWith("G")
-    ? queryRecipient
-    : config.defaultMerchantAddress || "";
+  const targetContractId = url.searchParams.get("contractId")?.trim() || undefined;
+  const recipient = config.defaultMerchantAddress || "";
 
-  const txHash = request.headers.get("x-aegis-tx-hash")?.trim() || "";
+  if (!recipient) {
+    return NextResponse.json(
+      { error: "AEGIS_MERCHANT_ADDRESS is not configured on the server." },
+      { status: 503 }
+    );
+  }
+
+  const txHash = request.headers.get("x-aegis-tx-hash")?.trim().toLowerCase() || "";
   const vaultIdHeader = request.headers.get("x-aegis-vault-id")?.trim() || "";
   const taskHashHeader = request.headers.get("x-aegis-task-hash")?.trim().toLowerCase() || "";
   const challengeHeader = request.headers.get("x-aegis-challenge")?.trim() || "";
@@ -306,14 +431,13 @@ export async function handlePaidEndpoint(
       .update(`${spec.path}:${Date.now()}:${crypto.randomBytes(16).toString("hex")}`)
       .digest("hex");
     const expiresAt = Math.floor(Date.now() / 1000) + 600; // 10 min challenge TTL
-    const resolvedRecipient = recipient || "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
     const challengePayload: ChallengePayload = {
       protocol: STELLAR_TESTNET.protocol,
       network: config.network,
       contractId,
       token: config.nativeXlmSac,
-      recipient: resolvedRecipient,
+      recipient,
       amount: spec.priceStroops,
       taskHash,
       endpoint: spec.path,
@@ -355,7 +479,17 @@ export async function handlePaidEndpoint(
     return NextResponse.json({ error: "Invalid X-Aegis-Vault-Id" }, { status: 400 });
   }
 
-  // Step 3: Replay guard
+  if (challenge.contractId !== config.contractId) {
+    return NextResponse.json({ error: "Challenge contract mismatch" }, { status: 402 });
+  }
+  if (challenge.recipient !== recipient) {
+    return NextResponse.json({ error: "Challenge recipient does not match server merchant" }, { status: 402 });
+  }
+  if (!/^[0-9a-f]{64}$/.test(txHash)) {
+    return NextResponse.json({ error: "Invalid X-Aegis-Tx-Hash format" }, { status: 400 });
+  }
+
+  // Step 3: Replay guard (per-instance in-memory; on-chain TaskHashReplayed #11 prevents double-settlement)
   const taskKey = `${challenge.contractId}:${vaultIdHeader}:${taskHashHeader}`;
   if (redeemedTaskKeys.has(taskKey) || redeemedTxHashes.has(txHash)) {
     return NextResponse.json(
@@ -364,7 +498,7 @@ export async function handlePaidEndpoint(
     );
   }
 
-  // Step 4: Independently verify tx & receipt on Stellar Testnet Soroban RPC
+  // Step 4: Independently verify tx & emitted agent_pay event on Stellar Testnet Soroban RPC
   const server = new rpc.Server(config.rpcUrl, { allowHttp: config.rpcUrl.startsWith("http://") });
   let txLedger = 0;
 
@@ -377,6 +511,18 @@ export async function handlePaidEndpoint(
       );
     }
     txLedger = txResp.ledger;
+
+    const eventCheck = verifyTxEmittedAgentPay(txResp, {
+      contractId: challenge.contractId,
+      vaultId: vaultIdHeader,
+      taskHash: taskHashHeader,
+      expectedRecipient: challenge.recipient,
+      expectedToken: challenge.token,
+      requiredAmount: BigInt(challenge.amount),
+    });
+    if (!eventCheck.valid) {
+      return NextResponse.json({ error: eventCheck.error }, { status: 402 });
+    }
   } catch (err) {
     return NextResponse.json(
       { error: `Failed to verify tx on Soroban RPC: ${err instanceof Error ? err.message : String(err)}` },
@@ -457,7 +603,7 @@ export async function handlePaidEndpoint(
     redeemedTaskKeys.add(taskKey);
     redeemedTxHashes.add(txHash);
 
-    const payload = await buildLivePayload(endpointId, config);
+    const payload = await buildLivePayload(endpointId, config, targetContractId);
 
     return NextResponse.json(
       {

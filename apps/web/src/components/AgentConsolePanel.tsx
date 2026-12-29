@@ -113,146 +113,7 @@ export function AgentConsolePanel({
 
   return (
     <div className="space-y-5">
-      <div
-        className={cn(
-          "grid grid-cols-1 gap-5",
-          mode === "both" && "lg:grid-cols-12 lg:items-start"
-        )}
-      >
-        {/* x402 Paid Endpoints Card */}
-        {showX402 && (
-          <section
-            className={cn(
-              "mercury-card mercury-card-interactive overflow-hidden",
-              mode === "both" && "lg:col-span-7"
-            )}
-          >
-            <div className="flex items-center justify-between gap-3 border-b border-[#ECEEF2] px-5 py-4 sm:px-6">
-              <div className="min-w-0">
-                <h2 className="text-[15px] font-medium text-[#18191F]">
-                  x402 Paid Endpoints
-                </h2>
-                <p className="mt-0.5 text-xs text-[#8C92A4]">
-                  HTTP 402 challenge → delegated Soroban <code className="font-mono">agent_pay</code> → RPC receipt check
-                </p>
-              </div>
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-[#F2F4F8] px-2.5 py-1 font-mono text-[11px] text-[#5F6577]">
-                aegis-x402-v1
-              </span>
-            </div>
-
-            <div className="divide-y divide-[#ECEEF2]">
-              {PAID_ENDPOINTS.map((ep) => {
-                const isActive = busyAction === `x402:${ep.id}`;
-                return (
-                  <div
-                    key={ep.id}
-                    className="flex flex-col justify-between gap-3 px-5 py-4 transition-colors hover:bg-[#FBFBFC] sm:flex-row sm:items-center sm:px-6"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-baseline gap-2">
-                        <span className="text-sm font-medium text-[#18191F]">
-                          {ep.title}
-                        </span>
-                        <span className="font-mono text-[11px] text-[#8C92A4]">
-                          GET {ep.path}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-xs text-[#5F6577]">{ep.subtitle}</p>
-                    </div>
-
-                    <div className="flex shrink-0 items-center justify-between gap-4 sm:justify-end">
-                      <span className="font-mono text-sm font-medium tabular-nums text-[#18191F]">
-                        {ep.priceXlm}{" "}
-                        <span className="text-xs font-normal text-[#8C92A4]">XLM</span>
-                      </span>
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.96 }}
-                        disabled={isReadOnly || busyAction !== null}
-                        onClick={() => onExecutePaidEndpoint(ep)}
-                        className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#F2F3F7] px-3.5 text-xs font-medium text-[#18191F] transition hover:bg-[#5466F9] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        {isActive ? (
-                          <>
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            <span>Settling</span>
-                          </>
-                        ) : (
-                          <span>Pay &amp; fetch</span>
-                        )}
-                      </motion.button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {/* On-Chain Firewall / Attack Simulator Card */}
-        {showAttacks && (
-          <section
-            className={cn(
-              "mercury-card mercury-card-interactive overflow-hidden",
-              mode === "both" && "lg:col-span-5"
-            )}
-          >
-            <div className="flex items-center justify-between gap-3 border-b border-[#ECEEF2] px-5 py-4 sm:px-6">
-              <div>
-                <h2 className="text-[15px] font-medium text-[#18191F]">
-                  Prompt-Injection Lab
-                </h2>
-                <p className="mt-0.5 text-xs text-[#8C92A4]">
-                  Real Soroban RPC rejections
-                </p>
-              </div>
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-red-50 px-2.5 py-0.5 text-[11px] font-medium text-red-600">
-                0 XLM at risk
-              </span>
-            </div>
-
-            <div className="divide-y divide-[#ECEEF2]">
-              {attackScenarios.map((atk) => {
-                const isRunning = busyAction === `attack:${atk.id}`;
-                return (
-                  <motion.button
-                    key={atk.id}
-                    type="button"
-                    whileTap={{ scale: 0.99 }}
-                    disabled={atk.disabled}
-                    onClick={atk.onClick}
-                    className="group flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition-colors hover:bg-[#FBFBFC] disabled:cursor-not-allowed disabled:opacity-45 sm:px-6"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[13px] font-medium text-[#18191F] group-hover:text-red-600">
-                          {atk.title}
-                        </span>
-                        <span className="font-mono text-[11px] text-[#8C92A4]">
-                          {atk.expected}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 truncate text-xs text-[#5F6577]">
-                        {atk.description}
-                      </p>
-                    </div>
-                    <span className="inline-flex h-7 shrink-0 items-center justify-center rounded-full bg-red-50 px-2.5 font-mono text-[11px] font-medium text-red-600 transition group-hover:bg-red-600 group-hover:text-white">
-                      {isRunning ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        `Run ${atk.code}`
-                      )}
-                    </span>
-                  </motion.button>
-                );
-              })}
-            </div>
-          </section>
-        )}
-      </div>
-
-      {/* Execution Trace with Live 4-Stage Stepper */}
+      {/* Execution Trace with Live 4-Stage Stepper (surfaced above the fold) */}
       <AnimatePresence>
         {traceSteps.length > 0 && (
           <motion.section
@@ -398,6 +259,145 @@ export function AgentConsolePanel({
           </motion.section>
         )}
       </AnimatePresence>
+
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-5",
+          mode === "both" && "lg:grid-cols-12 lg:items-start"
+        )}
+      >
+        {/* x402 Paid Endpoints Card */}
+        {showX402 && (
+          <section
+            className={cn(
+              "mercury-card mercury-card-interactive overflow-hidden",
+              mode === "both" && "lg:col-span-7"
+            )}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[#ECEEF2] px-5 py-4 sm:px-6">
+              <div className="min-w-0">
+                <h2 className="text-[15px] font-medium text-[#18191F]">
+                  x402 Paid Endpoints
+                </h2>
+                <p className="mt-0.5 text-xs text-[#8C92A4]">
+                  HTTP 402 challenge → delegated Soroban <code className="font-mono">agent_pay</code> → RPC receipt check
+                </p>
+              </div>
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-[#F2F4F8] px-2.5 py-1 font-mono text-[11px] text-[#5F6577]">
+                aegis-x402-v1
+              </span>
+            </div>
+
+            <div className="divide-y divide-[#ECEEF2]">
+              {PAID_ENDPOINTS.map((ep) => {
+                const isActive = busyAction === `x402:${ep.id}`;
+                return (
+                  <div
+                    key={ep.id}
+                    className="flex flex-col justify-between gap-3 px-5 py-4 transition-colors hover:bg-[#FBFBFC] sm:flex-row sm:items-center sm:px-6"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="text-sm font-medium text-[#18191F]">
+                          {ep.title}
+                        </span>
+                        <span className="whitespace-nowrap font-mono text-[11px] text-[#8C92A4]">
+                          GET {ep.path}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-[#5F6577]">{ep.subtitle}</p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center justify-between gap-4 sm:justify-end">
+                      <span className="font-mono text-sm font-medium tabular-nums text-[#18191F]">
+                        {ep.priceXlm}{" "}
+                        <span className="text-xs font-normal text-[#8C92A4]">XLM</span>
+                      </span>
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.96 }}
+                        disabled={isReadOnly || busyAction !== null}
+                        onClick={() => onExecutePaidEndpoint(ep)}
+                        className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#F2F3F7] px-3.5 text-xs font-medium text-[#18191F] transition hover:bg-[#5466F9] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {isActive ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            <span>Settling</span>
+                          </>
+                        ) : (
+                          <span>Pay &amp; fetch</span>
+                        )}
+                      </motion.button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* On-Chain Firewall / Attack Simulator Card */}
+        {showAttacks && (
+          <section
+            className={cn(
+              "mercury-card mercury-card-interactive overflow-hidden",
+              mode === "both" && "lg:col-span-5"
+            )}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[#ECEEF2] px-5 py-4 sm:px-6">
+              <div>
+                <h2 className="text-[15px] font-medium text-[#18191F]">
+                  Prompt-Injection Lab
+                </h2>
+                <p className="mt-0.5 text-xs text-[#8C92A4]">
+                  Real Soroban RPC rejections
+                </p>
+              </div>
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-red-50 px-2.5 py-0.5 text-[11px] font-medium text-red-600">
+                0 XLM at risk
+              </span>
+            </div>
+
+            <div className="divide-y divide-[#ECEEF2]">
+              {attackScenarios.map((atk) => {
+                const isRunning = busyAction === `attack:${atk.id}`;
+                return (
+                  <motion.button
+                    key={atk.id}
+                    type="button"
+                    whileTap={{ scale: 0.99 }}
+                    disabled={atk.disabled}
+                    onClick={atk.onClick}
+                    className="group flex w-full items-start justify-between gap-3 px-5 py-3.5 text-left transition-colors hover:bg-[#FBFBFC] disabled:cursor-not-allowed disabled:opacity-45 sm:px-6"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[13px] font-medium text-[#18191F] group-hover:text-red-600">
+                          {atk.title}
+                        </span>
+                        <span className="font-mono text-[11px] text-[#8C92A4]">
+                          {atk.expected}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs leading-relaxed text-[#5F6577]">
+                        {atk.description}
+                      </p>
+                    </div>
+                    <span className="mt-0.5 inline-flex h-7 shrink-0 items-center justify-center rounded-full bg-red-50 px-2.5 font-mono text-[11px] font-medium text-red-600 transition group-hover:bg-red-600 group-hover:text-white">
+                      {isRunning ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        `Run ${atk.code}`
+                      )}
+                    </span>
+                  </motion.button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+      </div>
 
       {/* Unlocked Verified Payload */}
       <AnimatePresence>

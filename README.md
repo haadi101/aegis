@@ -7,8 +7,8 @@ Aegis lets humans lock funds inside a **multi-vault Soroban smart contract** on 
 | Field | Value |
 |-------|-------|
 | **Network** | Stellar Testnet (`Test SDF Network ; September 2015`) |
-| **Vault Contract ID** | [`CABBITMSHYN7FVXTQWDVDPRKILFHMAV3GDSTGGHRLI45UY73ALGGUCKH`](https://stellar.expert/explorer/testnet/contract/CABBITMSHYN7FVXTQWDVDPRKILFHMAV3GDSTGGHRLI45UY73ALGGUCKH) |
-| **WASM Hash** | `50bcb7e9a4f70bb7c9b6ac3e771611fe41fbc6cd08386c9d62cd5f9cc88c494a` (`13,483` bytes) |
+| **Vault Contract ID** | [`CCMWCBYHPAVPSCBDGQUC5AH6CQ2SV4UWES4ORUBV4UEFX4YEQU6EKNWW`](https://stellar.expert/explorer/testnet/contract/CCMWCBYHPAVPSCBDGQUC5AH6CQ2SV4UWES4ORUBV4UEFX4YEQU6EKNWW) |
+| **WASM Hash** | `8df90b7b00b14b23884f7cd93e0d4badba9717b85dbad9c87dde6b89bc715aac` (`13,622` bytes) |
 | **Native XLM SAC** | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` |
 | **Live Demo** | [https://aegis-stellar-olive.vercel.app](https://aegis-stellar-olive.vercel.app) (Vercel Production — public, live HTTP 402 + 1-Click Testnet Sandbox) |
 | **Protocol** | `aegis-x402-v1` (HTTP 402 Payment Required) |
@@ -148,7 +148,7 @@ Connect Aegis directly to **Claude Desktop**, **Cursor**, or **Antigravity** so 
       "env": {
         "AEGIS_RPC_URL": "https://soroban-testnet.stellar.org",
         "AEGIS_NETWORK_PASSPHRASE": "Test SDF Network ; September 2015",
-        "AEGIS_CONTRACT_ID": "CABBITMSHYN7FVXTQWDVDPRKILFHMAV3GDSTGGHRLI45UY73ALGGUCKH",
+        "AEGIS_CONTRACT_ID": "CCMWCBYHPAVPSCBDGQUC5AH6CQ2SV4UWES4ORUBV4UEFX4YEQU6EKNWW",
         "AEGIS_VAULT_ID": "1",
         "AEGIS_GATEWAY_URL": "http://localhost:4020",
         "AEGIS_AGENT_SECRET": "<DELEGATED_AGENT_SECRET_ONLY_NEVER_OWNER_KEY>"
@@ -166,8 +166,9 @@ Connect Aegis directly to **Claude Desktop**, **Cursor**, or **Antigravity** so 
 
 - **Zero Raw Owner Keys Exposed to Agents:** The owner's key only signs vault administration transactions (`init`, `deposit`, `register_agent`, `update_policy`, `revoke_agent`, `set_frozen`, `withdraw`). Agents only hold a scoped keypair authorized exclusively for `agent_pay`.
 - **Ephemeral Browser Sandbox Keys:** Any demo/sandbox keys created in the web UI or `scripts/verify-e2e.mjs` are generated in memory for Stellar Testnet only and are never committed to source control or sent to backend APIs.
-- **Independent RPC Receipt Verification:** The HTTP 402 gateway never trusts client-supplied payment claims. It verifies HMAC challenge integrity, checks transaction finality via `getTransaction(txHash)`, and independently simulates `get_receipt(vault_id, task_hash)` on Soroban RPC to confirm recipient, token, amount, and task hash.
-- **Replay Protection at Two Layers:** On-chain uniqueness on `(vault_id, task_hash)` prevents duplicate settlement (`TaskHashReplayed`, `#11`), while the gateway maintains an additional redemption guard for `(vaultId, taskHash)` and `txHash`.
+- **Independent RPC Event & Receipt Verification:** The HTTP 402 gateway never trusts client-supplied payment claims or recipient overrides. It validates the stateless HMAC challenge token (signed with `AEGIS_CHALLENGE_SECRET` or a CSPRNG `crypto.randomBytes(32)` per-runtime fallback), requires `challenge.recipient === AEGIS_MERCHANT_ADDRESS`, confirms `getTransaction(txHash)` succeeded **and** emitted the matching Aegis `agent_pay` `ContractEvent` for `(vaultId, taskHash, recipient, token, amount)`, and independently simulates read-only `get_receipt(vault_id, task_hash)` on Soroban RPC.
+- **Replay Protection at Two Layers:** On-chain uniqueness on `(vault_id, task_hash)` permanently prevents double-settlement (`TaskHashReplayed`, `#11`). Note that on serverless deployments (Vercel `apps/web`), the HTTP-layer redemption cache is per-instance in-memory while on-chain `TaskHashReplayed (#11)` enforces global replay finality.
+- **Self-Payment & Budget Hardening:** `agent_pay` rejects `recipient == contract_address` (`#8 RecipientNotAllowed`) so vault funds can never be bricked; `allowed_recipients` is capped at `32` entries (`#12 InvalidPolicy`); and re-registering an existing agent preserves `window_start`, `window_spent`, `total_spent`, and `tx_count`.
 - **Kill Switch Without Lock-In:** `set_frozen(vault_id, true)` immediately stops all agent spending while preserving owner emergency `withdraw()`.
 - **Storage Longevity:** Vaults, policies, and receipts live in Soroban `persistent()` storage with automatic TTL extensions (`BUMP_THRESHOLD = 17280`, `BUMP_AMOUNT = 518400` ledgers ≈ 30 days).
 
@@ -179,16 +180,14 @@ All entries below were executed and verified against live **Stellar Testnet** RP
 
 | Check | Status | Artifact / Evidence |
 |-------|--------|---------------------|
-| Contract Deployment | Verified | [`CABBITMSHYN7FVXTQWDVDPRKILFHMAV3GDSTGGHRLI45UY73ALGGUCKH`](https://stellar.expert/explorer/testnet/contract/CABBITMSHYN7FVXTQWDVDPRKILFHMAV3GDSTGGHRLI45UY73ALGGUCKH) · [upload tx](https://stellar.expert/explorer/testnet/tx/87fc46fbc41694694e6196d4fb06fccaf93178117fbd91b7c2a2b74872beed43) · [deploy tx](https://stellar.expert/explorer/testnet/tx/b2152c61aa19d1df818edca80335448d41b369af7188e584f822959aab2ff0a1) |
-| Demo Vault `#1` (`agent_pay` 1.5 XLM) | Verified | [`979a395b…db8c06`](https://stellar.expert/explorer/testnet/tx/979a395bf9665fc9a7e66a1de3e1e5d1ba59d21d2364503271d715f91cdb8c06) |
-| QA E2E Vault `#2` (`agent_pay` + `get_receipt`, 1 XLM) | Verified | [`237b4d86…f25250`](https://stellar.expert/explorer/testnet/tx/237b4d86cd926ab2eade3f07612f989fdd73d0187f4c182a87f6ccdc16f25250) |
-| Kill Switch `set_frozen(true)` + Emergency `withdraw` (5 XLM) | Verified | [freeze](https://stellar.expert/explorer/testnet/tx/86937475b8a2b1f2069ac10f386ca67dbe5930bc547ae028241623b2c5804fcc) · [emergency withdraw](https://stellar.expert/explorer/testnet/tx/9742824372010c91f4b0875cee76d463f255750fe761d0ccdc45eaf0b7e6d557) · [unfreeze](https://stellar.expert/explorer/testnet/tx/e7920c84118af12691769bbbec40e4c57faf207c1fdbb643c2db9e25f1a5f601) |
-| `revoke_agent` + `#4 AgentRevoked` | Verified | [`672a3f41…e6a50`](https://stellar.expert/explorer/testnet/tx/672a3f413f5109225c4ba1c67f7897a1e5302a7b2a1a79b344588fbc52be6a50) (follow-up pay rejected `#4`) |
+| Contract Deployment (Hardened v2) | Verified | [`CCMWCBYHPAVPSCBDGQUC5AH6CQ2SV4UWES4ORUBV4UEFX4YEQU6EKNWW`](https://stellar.expert/explorer/testnet/contract/CCMWCBYHPAVPSCBDGQUC5AH6CQ2SV4UWES4ORUBV4UEFX4YEQU6EKNWW) · [upload tx](https://stellar.expert/explorer/testnet/tx/5e63c5025c4deaee2ede01b3c45fcdf173d19702410ad6be8c8af33675d881e7) · [deploy tx](https://stellar.expert/explorer/testnet/tx/93244fb1417aaa48a7c46a1508622558939ff2c956d9d611fe3f23a675bcde8b) |
+| QA E2E Vault `#1` (`init` + `deposit` 20 XLM + `register_agent`) | Verified | [init](https://stellar.expert/explorer/testnet/tx/bac005dd432ed41b48d48de2007cf741842f46c8cf4c2ca53155c5dd2ae016c0) · [deposit](https://stellar.expert/explorer/testnet/tx/12d970afb77c31ec709f4eef6e6c93b3db0c5d018d5934e42c5d4be8169ed546) · [register_agent](https://stellar.expert/explorer/testnet/tx/6bd916b5ba3d6e0621799fedecb58c7941cdd87885a62a3569fcb4494131d2fe) |
+| QA E2E Vault `#1` (`agent_pay` + `get_receipt`, 1 XLM) | Verified | [`e5aec29b…82e00`](https://stellar.expert/explorer/testnet/tx/e5aec29b9a59e01584ee4c169c80cf249e8b9c252c7f0d475863670ea9182e00) |
+| Kill Switch `set_frozen(true)` + Emergency `withdraw` (5 XLM) | Verified | [freeze](https://stellar.expert/explorer/testnet/tx/b2badf6be29a3c9e812da809f8b7d7cbb6e2ee920630576c858c90d8b9ce8a9c) · [emergency withdraw](https://stellar.expert/explorer/testnet/tx/c3d9ee172405ff46361934e3961c2c4e0da3dbed9450e8a0b3883b4d860ba294) · [unfreeze](https://stellar.expert/explorer/testnet/tx/b139df30d20ed3db8a2cdcfc8ac970989fe1b2faa5fa7b9af54a3e40c5d6bdf5) |
+| `revoke_agent` + `#4 AgentRevoked` | Verified | [`f018a647…ca19e3`](https://stellar.expert/explorer/testnet/tx/f018a647fbb931994f7705c85a306db0fbc3f28b0c417868d33d6b2910ca19e3) (follow-up pay rejected `#4`) |
 | Adversarial Rejections (`verify-e2e.mjs`) | Verified | `15/15 passed` — `#7 PerTxCapExceeded`, `#8 RecipientNotAllowed`, `#11 TaskHashReplayed`, `#2 VaultFrozen`, `#4 AgentRevoked` |
-| Live HTTP `402` → `agent_pay` → `200` (Gateway) | Verified | `/api/paid/stellar-brief` (1.5 XLM, ledger `6495040`, [tx](https://stellar.expert/explorer/testnet/tx/0a340cf3b4ba756bbdeef455cf3758cc082ba980a5a25bc3990cc1da0325e995), replay → `409`) |
-| Live HTTP `402` → `agent_pay` → `200` (Web API) | Verified | `/api/paid/market-pulse` (1.0 XLM, ledger `6495041`, [tx](https://stellar.expert/explorer/testnet/tx/3d29fc95aca6c92a8cb22698e26a8bf7f02891e6f16d4f8c74912bc66c57e7da)) |
-| Automated Test Suites (`cargo` + `pnpm`) | Verified | `cargo test`: **11/11** · `@aegis/sdk`: **12/12** · `@aegis/gateway`: **3/3** · `@aegis/mcp-server`: **1/1** · `pnpm typecheck` & `pnpm build` (incl. `@aegis/web`): **0 errors** |
-| Secret-Leak Audit | Verified | `0` leaks across `75` tracked + untracked files |
+| Automated Test Suites (`cargo` + `pnpm`) | Verified | `cargo test`: **14/14** · `@aegis/sdk`: **12/12** · `@aegis/gateway`: **3/3** · `@aegis/mcp-server`: **1/1** · `pnpm typecheck` & `pnpm build` (incl. `@aegis/web`): **0 errors** |
+| Secret-Leak Audit | Verified | `0` leaks across `78` tracked files |
 | Hosted Web Demo URL | **PASS** | [https://aegis-stellar-olive.vercel.app](https://aegis-stellar-olive.vercel.app) (HTTP 200 `/`, `/api/health`, `/api/config`; HTTP 402 on all 3 paid endpoints) |
 
 ---

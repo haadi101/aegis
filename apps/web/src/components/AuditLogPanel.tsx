@@ -113,12 +113,17 @@ export function AuditLogPanel({ entries, explorerBaseUrl }: AuditLogPanelProps) 
                             isPositive
                               ? "text-emerald-600"
                               : isBlocked
-                                ? "text-red-600 line-through decoration-red-300"
+                                ? "text-red-500 line-through decoration-red-300"
                                 : "text-[#18191F]"
                           )}
                         >
                           {entry.amountXlm ?? "—"}
                         </div>
+                        {isBlocked && (
+                          <div className="font-mono text-[10px] text-red-600">
+                            0.00 moved
+                          </div>
+                        )}
                         {entry.txHash ? (
                           <a
                             href={explorerTxUrl(entry.txHash, explorerBaseUrl)}
@@ -203,11 +208,18 @@ export function AuditLogPanel({ entries, explorerBaseUrl }: AuditLogPanelProps) 
                             isPositive
                               ? "text-emerald-600"
                               : isBlocked
-                                ? "text-red-600 line-through decoration-red-300"
+                                ? "text-red-500"
                                 : "text-[#18191F]"
                           )}
                         >
-                          {entry.amountXlm ?? "—"}
+                          <span className={cn(isBlocked && "line-through decoration-red-300")}>
+                            {entry.amountXlm ?? "—"}
+                          </span>
+                          {isBlocked && (
+                            <span className="block font-mono text-[10px] font-normal text-red-600">
+                              0.00 moved
+                            </span>
+                          )}
                         </td>
                         <td className="whitespace-nowrap py-3 pr-6 pl-3 text-right font-mono text-[11px]">
                           {entry.txHash ? (

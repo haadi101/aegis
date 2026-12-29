@@ -1,4 +1,4 @@
-import { Keypair, rpc } from "@stellar/stellar-sdk";
+import { Address, Keypair, nativeToScVal, rpc, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it, vi } from "vitest";
 import {
   AegisContractError,
@@ -207,13 +207,66 @@ describe("SHA-256 taskHash & HMAC-SHA256 x402 challenges", () => {
   });
 });
 
+function makeAgentPayEvent(contractId: string, receipt: PaymentReceipt): xdr.ContractEvent {
+  return new xdr.ContractEvent({
+    ext: xdr.ExtensionPoint.v0(),
+    contractId: new xdr.ContractId(Address.fromString(contractId).toBuffer()),
+    type: "contract",
+    body: xdr.ContractEventBody.v0(
+      new xdr.ContractEventV0({
+        topics: [
+          nativeToScVal("agent_pay", { type: "symbol" }),
+          nativeToScVal(receipt.vaultId, { type: "u64" }),
+          Address.fromString(receipt.agent).toScVal(),
+        ],
+        data: xdr.ScVal.scvMap([
+          new xdr.ScMapEntry({
+            key: xdr.ScVal.scvSymbol("agent"),
+            val: Address.fromString(receipt.agent).toScVal(),
+          }),
+          new xdr.ScMapEntry({
+            key: xdr.ScVal.scvSymbol("amount"),
+            val: nativeToScVal(receipt.amount, { type: "i128" }),
+          }),
+          new xdr.ScMapEntry({
+            key: xdr.ScVal.scvSymbol("recipient"),
+            val: Address.fromString(receipt.recipient).toScVal(),
+          }),
+          new xdr.ScMapEntry({
+            key: xdr.ScVal.scvSymbol("task_hash"),
+            val: xdr.ScVal.scvBytes(Buffer.from(receipt.taskHash, "hex")),
+          }),
+          new xdr.ScMapEntry({
+            key: xdr.ScVal.scvSymbol("timestamp"),
+            val: nativeToScVal(receipt.timestamp, { type: "u64" }),
+          }),
+          new xdr.ScMapEntry({
+            key: xdr.ScVal.scvSymbol("token"),
+            val: Address.fromString(receipt.token).toScVal(),
+          }),
+          new xdr.ScMapEntry({
+            key: xdr.ScVal.scvSymbol("vault_id"),
+            val: nativeToScVal(receipt.vaultId, { type: "u64" }),
+          }),
+        ]),
+      }),
+    ),
+  });
+}
+
 describe("verifyPaymentOnChain & replay guard", () => {
-  function makeMockClient(receipt: PaymentReceipt | null, txStatus = rpc.Api.GetTransactionStatus.SUCCESS) {
+  function makeMockClient(
+    receipt: PaymentReceipt | null,
+    txStatus = rpc.Api.GetTransactionStatus.SUCCESS,
+    overrideEvents?: xdr.ContractEvent[],
+  ) {
+    const contractEvents = overrideEvents ?? (receipt ? [makeAgentPayEvent(TEST_CONTRACT, receipt)] : []);
     return {
       server: {
         getTransaction: vi.fn().mockResolvedValue({
           status: txStatus,
           ledger: 555_123,
+          events: { contractEventsXdr: [contractEvents] },
         }),
       } as unknown as rpc.Server,
       getReceipt: vi.fn().mockResolvedValue(receipt),
@@ -301,7 +354,9 @@ describe("verifyPaymentOnChain & replay guard", () => {
       txHash: TEST_TX_HASH,
       vaultId: 1,
       taskHash,
-      client: makeMockClient(null),
+      client: makeMockClient(null, rpc.Api.GetTransactionStatus.SUCCESS, [
+        makeAgentPayEvent(TEST_CONTRACT, baseReceipt),
+      ]),
     });
     expect(missingReceipt.valid).toBe(false);
     if (!missingReceipt.valid) expect(missingReceipt.code).toBe("RECEIPT_NOT_FOUND");
@@ -313,10 +368,14 @@ describe("verifyPaymentOnChain & replay guard", () => {
       txHash: TEST_TX_HASH,
       vaultId: 1,
       taskHash,
-      client: makeMockClient({
-        ...baseReceipt,
-        recipient: Keypair.random().publicKey(),
-      }),
+      client: makeMockClient(
+        {
+          ...baseReceipt,
+          recipient: Keypair.random().publicKey(),
+        },
+        rpc.Api.GetTransactionStatus.SUCCESS,
+        [makeAgentPayEvent(TEST_CONTRACT, baseReceipt)],
+      ),
     });
     expect(wrongRecipient.valid).toBe(false);
     if (!wrongRecipient.valid) expect(wrongRecipient.code).toBe("RECIPIENT_MISMATCH");
@@ -328,7 +387,11 @@ describe("verifyPaymentOnChain & replay guard", () => {
       txHash: TEST_TX_HASH,
       vaultId: 1,
       taskHash,
-      client: makeMockClient({ ...baseReceipt, amount: 14_999_999n }),
+      client: makeMockClient(
+        { ...baseReceipt, amount: 14_999_999n },
+        rpc.Api.GetTransactionStatus.SUCCESS,
+        [makeAgentPayEvent(TEST_CONTRACT, baseReceipt)],
+      ),
     });
     expect(lowAmount.valid).toBe(false);
     if (!lowAmount.valid) expect(lowAmount.code).toBe("AMOUNT_TOO_LOW");
@@ -340,7 +403,11 @@ describe("verifyPaymentOnChain & replay guard", () => {
       txHash: TEST_TX_HASH,
       vaultId: 1,
       taskHash,
-      client: makeMockClient({ ...baseReceipt, taskHash: "b".repeat(64) }),
+      client: makeMockClient(
+        { ...baseReceipt, taskHash: "b".repeat(64) },
+        rpc.Api.GetTransactionStatus.SUCCESS,
+        [makeAgentPayEvent(TEST_CONTRACT, baseReceipt)],
+      ),
     });
     expect(wrongHash.valid).toBe(false);
     if (!wrongHash.valid) expect(wrongHash.code).toBe("TASK_HASH_MISMATCH");
@@ -356,6 +423,19 @@ describe("verifyPaymentOnChain & replay guard", () => {
     });
     expect(invalidTxHash.valid).toBe(false);
     if (!invalidTxHash.valid) expect(invalidTxHash.code).toBe("INVALID_TX_HASH");
+
+    // Unrelated successful txHash with no matching agent_pay event MUST be rejected
+    const unboundTx = await verifyPaymentOnChain({
+      contractId: TEST_CONTRACT,
+      expectedRecipient: TEST_MERCHANT,
+      requiredAmount: 15_000_000n,
+      txHash: TEST_TX_HASH,
+      vaultId: 1,
+      taskHash,
+      client: makeMockClient(baseReceipt, rpc.Api.GetTransactionStatus.SUCCESS, []),
+    });
+    expect(unboundTx.valid).toBe(false);
+    if (!unboundTx.valid) expect(unboundTx.code).toBe("TX_EVENT_MISMATCH");
   });
 });
 
@@ -371,9 +451,17 @@ describe("x402Fetch & handlePaidResourceRequest end-to-end flow", () => {
 
     const mockClient = {
       server: {
-        getTransaction: vi.fn().mockResolvedValue({
-          status: rpc.Api.GetTransactionStatus.SUCCESS,
-          ledger: 777_001,
+        getTransaction: vi.fn(async () => {
+          const receipts = Array.from(settledReceipts.values());
+          return {
+            status: rpc.Api.GetTransactionStatus.SUCCESS,
+            ledger: 777_001,
+            events: {
+              contractEventsXdr: [
+                receipts.map((r) => makeAgentPayEvent(TEST_CONTRACT, r)),
+              ],
+            },
+          };
         }),
       } as unknown as rpc.Server,
       getReceipt: vi.fn(async (vaultId: bigint, taskHash: string) => {

@@ -1,4 +1,4 @@
-import { rpc } from "@stellar/stellar-sdk";
+import { Address, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { AegisClient } from "./client.js";
 import {
   TESTNET_EXPLORER_BASE_URL,
@@ -74,6 +74,7 @@ export type VerifyPaymentOnChainResult =
         | "INVALID_TX_HASH"
         | "TX_NOT_FOUND"
         | "TX_FAILED"
+        | "TX_EVENT_MISMATCH"
         | "RECEIPT_NOT_FOUND"
         | "RECIPIENT_MISMATCH"
         | "TOKEN_MISMATCH"
@@ -83,12 +84,138 @@ export type VerifyPaymentOnChainResult =
       error: string;
     };
 
+function toHexBytes(value: unknown): string {
+  if (value instanceof Uint8Array || Buffer.isBuffer(value)) {
+    return Buffer.from(value).toString("hex").toLowerCase();
+  }
+  if (Array.isArray(value)) {
+    return Buffer.from(value as number[]).toString("hex").toLowerCase();
+  }
+  return String(value ?? "").trim().toLowerCase();
+}
+
+function extractContractEvents(txRes: unknown): unknown[] {
+  const events: unknown[] = [];
+  const res = txRes as {
+    events?: { contractEventsXdr?: unknown };
+    resultMetaXdr?: unknown;
+  };
+
+  // Format 1: getTransaction() parsed events.contractEventsXdr (array or array-of-arrays)
+  const rawList = res?.events?.contractEventsXdr;
+  if (Array.isArray(rawList)) {
+    for (const entry of rawList) {
+      if (Array.isArray(entry)) {
+        for (const inner of entry) {
+          if (inner && typeof inner === "object") events.push(inner);
+        }
+      } else if (entry && typeof entry === "object") {
+        events.push(entry);
+      }
+    }
+  }
+
+  // Format 2: resultMetaXdr (v3 sorobanMeta or v4 operations)
+  const meta = res?.resultMetaXdr as {
+    type?: string;
+    value?: {
+      sorobanMeta?: { events?: unknown[] };
+      operations?: Array<{ events?: unknown[] }>;
+    };
+  } | null;
+
+  if (events.length === 0 && meta && typeof meta === "object") {
+    if (meta.type === "v3" && Array.isArray(meta.value?.sorobanMeta?.events)) {
+      events.push(...meta.value.sorobanMeta.events);
+    } else if (meta.type === "v4" && Array.isArray(meta.value?.operations)) {
+      for (const op of meta.value.operations) {
+        if (Array.isArray(op?.events)) events.push(...op.events);
+      }
+    }
+  }
+
+  return events;
+}
+
+/**
+ * Cryptographically bind a submitted txHash to the Aegis contract's emitted
+ * `agent_pay` event so callers cannot pair an unrelated successful txHash with
+ * a valid on-chain receipt.
+ */
+export function verifyTxEmittedAgentPay(
+  txRes: unknown,
+  params: {
+    contractId: string;
+    vaultId: string;
+    taskHash: string;
+    expectedRecipient: string;
+    expectedToken: string;
+    requiredAmount: bigint;
+  },
+): { valid: true } | { valid: false; error: string } {
+  const events = extractContractEvents(txRes);
+  if (events.length === 0) {
+    return {
+      valid: false,
+      error: "Transaction contains no Soroban contract events matching agent_pay",
+    };
+  }
+
+  const normalizedTaskHash = params.taskHash.trim().toLowerCase();
+  const targetVaultId = BigInt(params.vaultId);
+
+  for (const rawEv of events) {
+    try {
+      const ev = rawEv as {
+        contractId?: { value?: Uint8Array } | null;
+        body?: { type?: string; value?: { topics?: xdr.ScVal[]; data?: xdr.ScVal } };
+      };
+      const rawCid = ev?.contractId?.value;
+      if (!rawCid) continue;
+      const evContractId = Address.contract(Buffer.from(rawCid)).toString();
+      if (evContractId !== params.contractId) continue;
+
+      const bodyVal = ev?.body?.type === "v0" ? ev.body.value : undefined;
+      if (!bodyVal || !Array.isArray(bodyVal.topics) || !bodyVal.data) continue;
+
+      const topics = bodyVal.topics.map((t) => scValToNative(t));
+      if (topics.length < 2 || String(topics[0]) !== "agent_pay") continue;
+      if (BigInt(String(topics[1])) !== targetVaultId) continue;
+
+      const data = scValToNative(bodyVal.data) as Record<string, unknown> | null;
+      if (!data || typeof data !== "object") continue;
+
+      const evTaskHash = toHexBytes(data.task_hash);
+      const evRecipient = String(data.recipient ?? "");
+      const evToken = String(data.token ?? "");
+      const evAmount = BigInt(String(data.amount ?? "0"));
+
+      if (
+        evTaskHash === normalizedTaskHash &&
+        evRecipient === params.expectedRecipient &&
+        evToken === params.expectedToken &&
+        evAmount >= params.requiredAmount
+      ) {
+        return { valid: true };
+      }
+    } catch {
+      // Ignore unrelated/malformed events and keep scanning
+    }
+  }
+
+  return {
+    valid: false,
+    error: `Transaction did not emit a matching agent_pay event from ${params.contractId} for vault #${params.vaultId} and task_hash ${normalizedTaskHash}`,
+  };
+}
+
 /**
  * Independently verify an agent_pay settlement directly against Stellar Soroban RPC:
  * 1. Check replay store
  * 2. Call rpc.Server.getTransaction(txHash) and require status === "SUCCESS"
- * 3. Simulate read-only get_receipt(vaultId, taskHash) on the Aegis contract
- * 4. Assert recipient, token, amount >= requiredAmount, and task_hash match
+ * 3. Verify txHash emitted the matching Aegis `agent_pay` ContractEvent
+ * 4. Simulate read-only get_receipt(vaultId, taskHash) on the Aegis contract
+ * 5. Assert recipient, token, amount >= requiredAmount, and task_hash match
  */
 export async function verifyPaymentOnChain(
   input: VerifyPaymentOnChainInput,
@@ -148,6 +275,22 @@ export async function verifyPaymentOnChain(
       };
     }
     ledger = txRes.ledger;
+
+    const eventCheck = verifyTxEmittedAgentPay(txRes, {
+      contractId: input.contractId,
+      vaultId: vaultIdStr,
+      taskHash: normalizedTaskHash,
+      expectedRecipient: input.expectedRecipient,
+      expectedToken,
+      requiredAmount,
+    });
+    if (!eventCheck.valid) {
+      return {
+        valid: false,
+        code: "TX_EVENT_MISMATCH",
+        error: eventCheck.error,
+      };
+    }
   } catch (err) {
     return {
       valid: false,

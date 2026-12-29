@@ -112,7 +112,7 @@ export function OnboardingHero({
               rel="noreferrer"
               className="inline-flex items-center gap-1 rounded-full bg-[#F4F5F8] px-3 py-1.5 font-mono text-[11px] text-[#5F6577] transition hover:bg-[#ECEEF2] hover:text-[#18191F]"
             >
-              {shortenAddress(config.contractId, 6, 5)}
+              {shortenAddress(config.contractId, 6, 4)}
               <ArrowUpRight className="h-3 w-3" />
             </a>
           )}
@@ -499,7 +499,7 @@ export function OnboardingHero({
                     rel="noreferrer"
                     className="mt-0.5 inline-flex items-center gap-1 font-mono text-[11px] text-[#5466F9] hover:underline"
                   >
-                    {shortenAddress(config.contractId, 6, 5)}
+                    {shortenAddress(config.contractId, 6, 4)}
                     <ArrowUpRight className="h-3 w-3" />
                   </a>
                 ) : (
@@ -511,7 +511,7 @@ export function OnboardingHero({
                 <span className="absolute -left-[21px] top-1 h-2 w-2 rounded-full bg-[#5466F9]" />
                 <div className="text-xs font-medium text-[#18191F]">Native XLM SAC</div>
                 <div className="mt-0.5 font-mono text-[11px] text-[#8C92A4]">
-                  {shortenAddress(config.nativeXlmSac, 6, 5)}
+                  {shortenAddress(config.nativeXlmSac, 6, 4)}
                 </div>
               </div>
 

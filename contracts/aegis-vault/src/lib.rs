@@ -60,14 +60,22 @@ fn save_policy(env: &Env, policy: &AgentPolicy) {
         .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
 }
 
+const MAX_ALLOWED_RECIPIENTS: u32 = 32;
+
 fn validate_policy(
     now: u64,
     per_tx_cap: i128,
     window_cap: i128,
     window_seconds: u64,
     expires_at: u64,
+    allowed_recipients_len: u32,
 ) -> Result<(), AegisError> {
-    if per_tx_cap <= 0 || window_cap < per_tx_cap || window_seconds == 0 || expires_at <= now {
+    if per_tx_cap <= 0
+        || window_cap < per_tx_cap
+        || window_seconds == 0
+        || expires_at <= now
+        || allowed_recipients_len > MAX_ALLOWED_RECIPIENTS
+    {
         return Err(AegisError::InvalidPolicy);
     }
     Ok(())
@@ -185,7 +193,31 @@ impl AegisVault {
         vault.owner.require_auth();
 
         let now = env.ledger().timestamp();
-        validate_policy(now, per_tx_cap, window_cap, window_seconds, expires_at)?;
+        validate_policy(
+            now,
+            per_tx_cap,
+            window_cap,
+            window_seconds,
+            expires_at,
+            allowed_recipients.len(),
+        )?;
+
+        let existing = load_policy(&env, vault_id, &agent).ok();
+        let (window_start, window_spent, total_spent, tx_count) = match existing {
+            Some(prev) => {
+                if now >= prev.window_start.saturating_add(prev.window_seconds) {
+                    (now, 0, prev.total_spent, prev.tx_count)
+                } else {
+                    (
+                        prev.window_start,
+                        prev.window_spent,
+                        prev.total_spent,
+                        prev.tx_count,
+                    )
+                }
+            }
+            None => (now, 0, 0, 0),
+        };
 
         let policy = AgentPolicy {
             vault_id,
@@ -193,13 +225,13 @@ impl AegisVault {
             per_tx_cap,
             window_cap,
             window_seconds,
-            window_start: now,
-            window_spent: 0,
+            window_start,
+            window_spent,
             allowed_recipients,
             expires_at,
             revoked: false,
-            total_spent: 0,
-            tx_count: 0,
+            total_spent,
+            tx_count,
         };
         save_policy(&env, &policy);
         bump_instance(&env);
@@ -232,7 +264,14 @@ impl AegisVault {
 
         let mut policy = load_policy(&env, vault_id, &agent)?;
         let now = env.ledger().timestamp();
-        validate_policy(now, per_tx_cap, window_cap, window_seconds, expires_at)?;
+        validate_policy(
+            now,
+            per_tx_cap,
+            window_cap,
+            window_seconds,
+            expires_at,
+            allowed_recipients.len(),
+        )?;
 
         // Reset rolling window only if the previous window has elapsed.
         if now >= policy.window_start.saturating_add(policy.window_seconds) {
@@ -323,7 +362,10 @@ impl AegisVault {
         if amount > policy.per_tx_cap {
             return Err(AegisError::PerTxCapExceeded);
         }
-        // 8. Recipient whitelist (empty = allow any)
+        // 8. Disallow self-payment (would permanently lock funds in contract) & enforce whitelist
+        if recipient == env.current_contract_address() {
+            return Err(AegisError::RecipientNotAllowed);
+        }
         if !policy.allowed_recipients.is_empty() && !policy.allowed_recipients.contains(&recipient)
         {
             return Err(AegisError::RecipientNotAllowed);

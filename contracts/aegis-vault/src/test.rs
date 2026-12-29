@@ -685,3 +685,98 @@ fn test_empty_owner_vaults_returns_empty() {
     let vaults = f.client.get_owner_vaults(&f.outsider);
     assert!(vaults.is_empty());
 }
+
+#[test]
+fn test_agent_pay_rejects_self_payment() {
+    let f = setup();
+    let now = f.env.ledger().timestamp();
+    let v = init_funded_vault(&f, 10 * XLM);
+    f.client.register_agent(
+        &v,
+        &f.agent,
+        &(2 * XLM),
+        &(5 * XLM),
+        &3600,
+        &vec![&f.env],
+        &(now + 86_400),
+    );
+
+    let err = f
+        .client
+        .try_agent_pay(
+            &v,
+            &f.agent,
+            &f.client.address,
+            &XLM,
+            &task_hash(&f.env, 0x77),
+        )
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, AegisError::RecipientNotAllowed);
+    assert_eq!(f.client.get_vault(&v).balance, 10 * XLM);
+}
+
+#[test]
+fn test_register_agent_rejects_oversized_whitelist() {
+    let f = setup();
+    let now = f.env.ledger().timestamp();
+    let v = init_funded_vault(&f, 10 * XLM);
+
+    let mut list = vec![&f.env];
+    for _ in 0..33 {
+        list.push_back(Address::generate(&f.env));
+    }
+
+    let err = f
+        .client
+        .try_register_agent(
+            &v,
+            &f.agent,
+            &(2 * XLM),
+            &(5 * XLM),
+            &3600,
+            &list,
+            &(now + 86_400),
+        )
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, AegisError::InvalidPolicy);
+}
+
+#[test]
+fn test_register_agent_preserves_spend_history() {
+    let f = setup();
+    let now = f.env.ledger().timestamp();
+    let v = init_funded_vault(&f, 10 * XLM);
+
+    f.client.register_agent(
+        &v,
+        &f.agent,
+        &(2 * XLM),
+        &(5 * XLM),
+        &3600,
+        &vec![&f.env, f.recipient.clone()],
+        &(now + 86_400),
+    );
+    f.client
+        .agent_pay(&v, &f.agent, &f.recipient, &(2 * XLM), &task_hash(&f.env, 0x55));
+
+    // Re-registering the same agent must NOT wipe window_spent / total_spent / tx_count
+    f.client.register_agent(
+        &v,
+        &f.agent,
+        &(3 * XLM),
+        &(6 * XLM),
+        &3600,
+        &vec![&f.env, f.recipient.clone()],
+        &(now + 172_800),
+    );
+
+    let policy = f.client.get_agent_policy(&v, &f.agent);
+    assert_eq!(policy.per_tx_cap, 3 * XLM);
+    assert_eq!(policy.window_cap, 6 * XLM);
+    assert_eq!(policy.window_spent, 2 * XLM);
+    assert_eq!(policy.total_spent, 2 * XLM);
+    assert_eq!(policy.tx_count, 1);
+    assert_eq!(policy.window_start, now);
+}
