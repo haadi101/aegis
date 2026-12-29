@@ -1,8 +1,36 @@
-# Aegis: Policy-Enforced Smart Vaults & Autonomous HTTP 402 Rails on Stellar Soroban
+# Aegis: Give AI Agents a Budget, Never Your Private Key
 
-> **Give AI agents a budget, never your private key.**
+**Assume the AI is 100% compromised.** Give an autonomous agent 10 XLM on Stellar to buy live data over HTTP 402 (`aegis-x402-v1`), then try to steal the funds yourself and watch the Soroban smart contract refuse.
 
-Aegis lets humans lock funds inside a **multi-vault Soroban smart contract** on Stellar, delegate **scoped, revocable agent keys** with strict on-chain spending guardrails, and unlock **autonomous HTTP 402 (`aegis-x402-v1`) machine-to-machine API payments** verified independently via Soroban RPC receipts.
+- **Live Demo:** [https://aegis-stellar-olive.vercel.app](https://aegis-stellar-olive.vercel.app) (public, zero setup, 1-Click Testnet Sandbox)
+- **Soroban Contract (Testnet v2):** [`CCMWCBYHPAVPSCBDGQUC5AH6CQ2SV4UWES4ORUBV4UEFX4YEQU6EKNWW`](https://stellar.expert/explorer/testnet/contract/CCMWCBYHPAVPSCBDGQUC5AH6CQ2SV4UWES4ORUBV4UEFX4YEQU6EKNWW)
+- **Source Repo:** [https://github.com/haadi101/aegis](https://github.com/haadi101/aegis)
+
+## 60-Second Judge Verification
+
+1. Open [https://aegis-stellar-olive.vercel.app](https://aegis-stellar-olive.vercel.app) and click **Launch Testnet Sandbox**. It funds fresh ephemeral Owner and Agent keypairs via Stellar Friendbot, deploys **Vault #N** on Testnet contract `CCMWCB...KNWW`, deposits `10.00 XLM`, and arms an agent policy (`2.00 XLM/tx`, `5.00 XLM/hr`, whitelisted server merchant).
+2. Click **Pay & Fetch** on any paid endpoint (`Stellar Network Brief`, `Contract Risk Audit`, or `Market Pulse`). Watch the 4-stage flow: stateless HMAC-signed HTTP `402` challenge, delegated Soroban `agent_pay`, independent Soroban RPC event & receipt verification, and `200 OK` live data unlocked.
+3. Open **Attack Lab**. Run the 1-click scenarios (`#7`, `#8`, `#2`, `#11`) or enter **any custom XLM amount and `G...` Stellar address** (including your own wallet) inside **Custom Attack**. Watch the **Defense Scoreboard** record the exact Soroban refusal and `Funds Stolen: 0.00 XLM`.
+4. Click **Freeze vault** to trigger the owner kill switch. Delegated agent spends immediately fail with `#2 VaultFrozen` while owner **Emergency withdraw** stays unlocked.
+
+## Threat Model & Residual Risk
+
+Aegis enforces spending guardrails inside Soroban WASM rather than soft LLM prompts, so a prompt-injected or stolen **delegated agent key** can never access the owner's wallet key or exceed policy bounds.
+
+**What a compromised agent key *can* still do (explicit residual risk):**
+- Spend up to `per_tx_cap` per transaction and up to `window_cap` per rolling `window_seconds` period, strictly to addresses inside `allowed_recipients`.
+- Keep spending within those remaining bounds until either `expires_at` elapses, the owner calls `set_frozen(vault_id, true)`, or the owner calls `revoke_agent(vault_id, agent)`.
+- If `allowed_recipients` is configured as an empty list, any recipient is permitted (except the contract itself, which is always rejected with `#8 RecipientNotAllowed`).
+
+**What Aegis enforces hard at the contract layer:**
+- Owner key isolation (`owner.require_auth()` vs `agent.require_auth()`).
+- Hard `per_tx_cap` (`#7`), rolling `window_cap` (`#9`), recipient allowlist + self-payment block (`#8`), session expiry (`#5`), replay-proof `(vault_id, task_hash)` receipts (`#11`), vault freeze kill switch (`#2`), and agent revocation (`#4`).
+- Stateless HMAC-signed HTTP 402 challenge + independent Soroban RPC event & receipt verification before any paid API payload is returned.
+- Note on replay protection: on Vercel serverless (`apps/web`), the HTTP-layer redemption cache is per-instance in-memory while on-chain `TaskHashReplayed (#11)` enforces global replay finality.
+
+---
+
+## Deployment Details
 
 | Field | Value |
 |-------|-------|
@@ -14,14 +42,12 @@ Aegis lets humans lock funds inside a **multi-vault Soroban smart contract** on 
 | **Protocol** | `aegis-x402-v1` (HTTP 402 Payment Required) |
 | **Explorer** | [Stellar Expert (Testnet)](https://stellar.expert/explorer/testnet) |
 
----
+## Why Aegis Fits Real Agent Workflows
 
-## Why Aegis Wins on Soroban
-
-1. **Zero Custody Risk for Agent Keys:** Autonomous agents authenticate with their own delegated Stellar keypair (`agent.require_auth()`). The vault owner's secret key never leaves the owner's signer and is never exposed to LLM prompts, MCP servers, or API providers.
+1. **Zero Custody Risk for Owner Keys:** Autonomous agents authenticate with their own delegated Stellar keypair (`agent.require_auth()`). The vault owner's secret key never leaves the owner's signer and is never exposed to LLM prompts, MCP servers, or API providers.
 2. **Defense-in-Depth On-Chain Guardrails:** Per-transaction caps, rolling-window budgets, recipient allowlists, session expiry timestamps, replay-proof `task_hash` receipts, instant vault freeze (kill switch), and permanent agent revocation are all enforced atomically inside Soroban WASM, not in soft app-layer prompts.
 3. **Emergency Owner Escape Hatch:** Freezing a vault (`set_frozen(true)`) immediately halts every `agent_pay` call, while `withdraw()` remains callable by the vault owner even when frozen so funds can never be trapped.
-4. **Trustless HTTP 402 (`aegis-x402-v1`) Verification:** Paid endpoints return a stateless HMAC-SHA256–signed `402` challenge. After paying on-chain, the gateway independently checks `getTransaction(txHash)` **and** simulates read-only `get_receipt(vault_id, task_hash)` on Soroban RPC before serving data.
+4. **Stateless HMAC-Signed HTTP 402 Challenge + Independent Soroban RPC Verification:** Paid endpoints return a stateless HMAC-SHA256–signed `402` challenge (no `?recipient=` override; always bills `AEGIS_MERCHANT_ADDRESS`). After paying on-chain, the server confirms `getTransaction(txHash)` succeeded, verifies the emitted Aegis `agent_pay` `ContractEvent`, and simulates read-only `get_receipt(vault_id, task_hash)` on Soroban RPC before serving data.
 5. **Drop-In Agent Tooling:** Ships with a TypeScript SDK (`@aegis/sdk`), a Model Context Protocol server (`@aegis/mcp-server`) for Claude / Cursor / Antigravity, a live HTTP 402 gateway (`@aegis/gateway`), and an interactive web dashboard (`@aegis/web`).
 
 ---
@@ -46,7 +72,7 @@ flowchart LR
     Vault -->|"Policy checks + token transfer"| Merchant
     Vault -->|"Stores PaymentReceipt"| RPC
     Agent -->|"4. Retry w/ X-Aegis-* headers"| Gateway
-    Gateway -->|"5. getTransaction + simulate get_receipt"| RPC
+    Gateway -->|"5. getTransaction + event check + simulate get_receipt"| RPC
     RPC -->|"6. Verified PaymentReceipt"| Gateway
     Gateway -->|"7. 200 OK + live data + proof"| Agent
 ```
@@ -66,7 +92,7 @@ sequenceDiagram
     SC-->>Agent: PaymentReceipt + txHash (committed on Testnet)
     Agent->>GW: GET /api/paid/stellar-brief (X-Aegis-Tx-Hash, Vault-Id, Task-Hash, Challenge)
     GW->>GW: Verify HMAC challengeToken, expiry & replay guard
-    GW->>RPC: getTransaction(txHash) == SUCCESS
+    GW->>RPC: getTransaction(txHash) == SUCCESS + matching agent_pay event
     GW->>RPC: simulate get_receipt(vault_id, task_hash)
     RPC-->>GW: Some(PaymentReceipt) matching recipient, token, amount, task_hash
     GW-->>Agent: 200 OK {data, verification}
@@ -77,12 +103,12 @@ sequenceDiagram
 | Endpoint | Price | Stroops | Output |
 |----------|-------|---------|--------|
 | `GET /api/paid/stellar-brief` | `1.5 XLM` | `15000000` | Live Stellar network telemetry brief (ledger, fee stats, protocol version) |
-| `GET /api/paid/contract-risk` | `2.0 XLM` | `20000000` | On-chain Soroban contract inspection & policy risk analysis |
+| `GET /api/paid/contract-risk` | `2.0 XLM` | `20000000` | Live Soroban RPC WASM inspection (`wasmBytesLength`, `wasmSha256`, manifest hash match) |
 | `GET /api/paid/market-pulse` | `1.0 XLM` | `10000000` | Live XLM/USDC orderbook & liquidity snapshot from Horizon |
 
 ---
 
-## Threat Model & On-Chain Guardrails
+## Contract Error Codes (`agent_pay` Validation Order)
 
 Every `agent_pay` invocation executes `agent.require_auth()` and enforces all policy invariants in deterministic order inside `contracts/aegis-vault`:
 
@@ -95,29 +121,23 @@ Every `agent_pay` invocation executes `agent.require_auth()` and enforces all po
 | `5` | `SessionExpired` | Stale delegated session key | Rejects if `env.ledger().timestamp() > policy.expires_at` |
 | `6` | `InvalidAmount` | Zero / negative amount arithmetic abuse | Requires `amount > 0` |
 | `7` | `PerTxCapExceeded` | Single oversized drain / prompt-injection payment | Requires `amount <= policy.per_tx_cap` |
-| `8` | `RecipientNotAllowed` | Redirecting funds to attacker address | If `allowed_recipients` is non-empty, `recipient` must be in the list |
+| `8` | `RecipientNotAllowed` | Redirecting funds to attacker or contract itself | Blocks `recipient == contract_address`; if `allowed_recipients` is non-empty, `recipient` must be in the list |
 | `9` | `WindowCapExceeded` | Death-by-a-thousand-cuts rapid draining | Rolling window resets after `window_seconds`; requires `window_spent + amount <= window_cap` |
 | `10` | `InsufficientBalance` | Overdrawing vault reserves | Requires `vault.balance >= amount` |
 | `11` | `TaskHashReplayed` | Duplicate billing / receipt replay attack | `(vault_id, task_hash)` receipt must not already exist |
-| `12` | `InvalidPolicy` | Misconfigured safety rails at setup | Requires `per_tx_cap > 0`, `window_cap >= per_tx_cap`, `window_seconds > 0`, `expires_at > now` |
+| `12` | `InvalidPolicy` | Misconfigured safety rails at setup | Requires `per_tx_cap > 0`, `window_cap >= per_tx_cap`, `window_seconds > 0`, `expires_at > now`, `allowed_recipients.len() <= 32` |
 
 ---
 
-## Quick Start (3 Steps)
+## Quick Start (Local Development)
 
 **Prerequisites:** Node.js `>= 20`, `pnpm@10`, and (for contract compilation/tests) Rust + `stellar` CLI.
 
-### 1. Install dependencies
 ```bash
 pnpm install
-```
-
-### 2. Build all packages & apps
-```bash
 pnpm build
 ```
 
-### 3. Start the local stack
 Run the services you need (in separate terminals):
 ```bash
 pnpm dev:gateway   # HTTP 402 x402 API gateway
@@ -129,7 +149,7 @@ pnpm dev:mcp       # MCP stdio server for AI agents
 ```bash
 cargo test --workspace            # Rust / Soroban unit & adversarial tests
 pnpm typecheck                    # Strict TypeScript checks across workspace
-pnpm test                         # SDK, gateway, MCP, and web test suites
+pnpm test                         # SDK, gateway, and MCP test suites
 node scripts/verify-e2e.mjs       # Live Stellar Testnet E2E + adversarial + secret scan
 ```
 
@@ -167,7 +187,7 @@ Connect Aegis directly to **Claude Desktop**, **Cursor**, or **Antigravity** so 
 - **Zero Raw Owner Keys Exposed to Agents:** The owner's key only signs vault administration transactions (`init`, `deposit`, `register_agent`, `update_policy`, `revoke_agent`, `set_frozen`, `withdraw`). Agents only hold a scoped keypair authorized exclusively for `agent_pay`.
 - **Ephemeral Browser Sandbox Keys:** Any demo/sandbox keys created in the web UI or `scripts/verify-e2e.mjs` are generated in memory for Stellar Testnet only and are never committed to source control or sent to backend APIs.
 - **Independent RPC Event & Receipt Verification:** The HTTP 402 gateway never trusts client-supplied payment claims or recipient overrides. It validates the stateless HMAC challenge token (signed with `AEGIS_CHALLENGE_SECRET` or a CSPRNG `crypto.randomBytes(32)` per-runtime fallback), requires `challenge.recipient === AEGIS_MERCHANT_ADDRESS`, confirms `getTransaction(txHash)` succeeded **and** emitted the matching Aegis `agent_pay` `ContractEvent` for `(vaultId, taskHash, recipient, token, amount)`, and independently simulates read-only `get_receipt(vault_id, task_hash)` on Soroban RPC.
-- **Replay Protection at Two Layers:** On-chain uniqueness on `(vault_id, task_hash)` permanently prevents double-settlement (`TaskHashReplayed`, `#11`). Note that on serverless deployments (Vercel `apps/web`), the HTTP-layer redemption cache is per-instance in-memory while on-chain `TaskHashReplayed (#11)` enforces global replay finality.
+- **Replay Protection at Two Layers:** On-chain uniqueness on `(vault_id, task_hash)` permanently prevents double-settlement (`TaskHashReplayed`, `#11`). On serverless deployments (Vercel `apps/web`), the HTTP-layer redemption cache is per-instance in-memory while on-chain `TaskHashReplayed (#11)` enforces global replay finality.
 - **Self-Payment & Budget Hardening:** `agent_pay` rejects `recipient == contract_address` (`#8 RecipientNotAllowed`) so vault funds can never be bricked; `allowed_recipients` is capped at `32` entries (`#12 InvalidPolicy`); and re-registering an existing agent preserves `window_start`, `window_spent`, `total_spent`, and `tx_count`.
 - **Kill Switch Without Lock-In:** `set_frozen(vault_id, true)` immediately stops all agent spending while preserving owner emergency `withdraw()`.
 - **Storage Longevity:** Vaults, policies, and receipts live in Soroban `persistent()` storage with automatic TTL extensions (`BUMP_THRESHOLD = 17280`, `BUMP_AMOUNT = 518400` ledgers ≈ 30 days).
@@ -187,7 +207,7 @@ All entries below were executed and verified against live **Stellar Testnet** RP
 | `revoke_agent` + `#4 AgentRevoked` | Verified | [`f018a647…ca19e3`](https://stellar.expert/explorer/testnet/tx/f018a647fbb931994f7705c85a306db0fbc3f28b0c417868d33d6b2910ca19e3) (follow-up pay rejected `#4`) |
 | Adversarial Rejections (`verify-e2e.mjs`) | Verified | `15/15 passed`: `#7 PerTxCapExceeded`, `#8 RecipientNotAllowed`, `#11 TaskHashReplayed`, `#2 VaultFrozen`, `#4 AgentRevoked` |
 | Automated Test Suites (`cargo` + `pnpm`) | Verified | `cargo test`: **14/14** · `@aegis/sdk`: **12/12** · `@aegis/gateway`: **3/3** · `@aegis/mcp-server`: **1/1** · `pnpm typecheck` & `pnpm build` (incl. `@aegis/web`): **0 errors** |
-| Secret-Leak Audit | Verified | `0` leaks across `78` tracked files |
+| Secret-Leak Audit | Verified | `0` leaks across `81` tracked files |
 | Hosted Web Demo URL | **PASS** | [https://aegis-stellar-olive.vercel.app](https://aegis-stellar-olive.vercel.app) (HTTP 200 `/`, `/api/health`, `/api/config`; HTTP 402 on all 3 paid endpoints) |
 
 ---

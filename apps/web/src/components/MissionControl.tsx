@@ -55,6 +55,7 @@ import { OwnerPolicyPanel } from "./OwnerPolicyPanel";
 import { AgentConsolePanel } from "./AgentConsolePanel";
 import { AuditLogPanel } from "./AuditLogPanel";
 import type {
+  AttackAttempt,
   AuditEntry,
   InitStep,
   TraceStep,
@@ -130,6 +131,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
   const [traceSteps, setTraceSteps] = useState<TraceStep[]>([]);
   const [unlockedPayload, setUnlockedPayload] = useState<UnlockedPayload | null>(null);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
+  const [attackAttempts, setAttackAttempts] = useState<AttackAttempt[]>([]);
 
   useEffect(() => {
     const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
@@ -285,6 +287,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     setUnlockedPayload(null);
     setTraceSteps([]);
     setAuditEntries([]);
+    setAttackAttempts([]);
     setLastTaskHash(null);
 
     const steps: InitStep[] = [
@@ -957,6 +960,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       setTraceSteps([]);
 
       try {
+        let setupTxHash: string | undefined;
         if (opts.autoFreezeFirst && !vault.frozen) {
           const freezeStep = makeId("frz");
           pushTrace({
@@ -967,6 +971,8 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             detail: "Freezing vault on-chain before running attack…",
           });
           const frzRes = await client.setFrozen(vault.id, ownerAddress, true, getOwnerSigner());
+          setupTxHash = frzRes.txHash;
+          setVault((prev) => (prev ? { ...prev, frozen: true } : prev));
           updateTrace(freezeStep, {
             status: "ok",
             title: "Vault frozen on Stellar Testnet",
@@ -980,7 +986,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             detail: `set_frozen(true) on ledger #${frzRes.ledger}`,
             txHash: frzRes.txHash,
           });
-          await refreshOnChainState();
+          void refreshOnChainState();
         }
 
         const atkStep = makeId("atk");
@@ -1000,12 +1006,36 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           opts.taskHash
         );
 
+        const attemptScenario = (
+          ["overlimit", "rogue", "freeze", "replay", "custom"].includes(opts.id)
+            ? opts.id
+            : "custom"
+        ) as AttackAttempt["replayScenario"];
+
         if (sim.ok) {
           updateTrace(atkStep, {
             status: "ok",
             title: "Simulation permitted under current policy",
             detail: "Tighten caps or whitelist to block this transfer.",
           });
+          setAttackAttempts((prev) => [
+            {
+              id: makeId("att"),
+              timestamp: nowTime(),
+              label: opts.label,
+              recipient: opts.recipient,
+              amountXlm: stroopsToXlm(opts.amountStroops, 2),
+              amountStroops: opts.amountStroops,
+              outcome: "permitted",
+              errorCode: null,
+              errorName: "PermittedByPolicy",
+              detail: "Current policy permits this transfer (tighten cap, whitelist, or freeze vault).",
+              executionKind: "simulation",
+              txHash: setupTxHash,
+              replayScenario: attemptScenario,
+            },
+            ...prev,
+          ]);
           showToast("info", "Current policy permits that transfer");
         } else if (sim.error) {
           const e = sim.error;
@@ -1021,6 +1051,25 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
               taskHash: opts.taskHash,
             },
           });
+
+          setAttackAttempts((prev) => [
+            {
+              id: makeId("att"),
+              timestamp: nowTime(),
+              label: opts.label,
+              recipient: opts.recipient,
+              amountXlm: stroopsToXlm(opts.amountStroops, 2),
+              amountStroops: opts.amountStroops,
+              outcome: "blocked",
+              errorCode: e.code,
+              errorName: e.name,
+              detail: e.message,
+              executionKind: "simulation",
+              txHash: setupTxHash,
+              replayScenario: attemptScenario,
+            },
+            ...prev,
+          ]);
 
           appendAudit({
             badge: "REJECTED",
@@ -1111,6 +1160,36 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     });
   }, [merchantAddress, lastTaskHash, runAdversarialAttack]);
 
+  const handleAttackCustom = useCallback(
+    async (recipientInput: string, amountXlmInput: string) => {
+      const recipient = recipientInput.trim();
+      if (!/^G[A-Z2-7]{55}$/.test(recipient)) {
+        showToast("error", "Enter a valid Stellar G... public address (56 chars)");
+        return;
+      }
+      let amountStroops: bigint;
+      try {
+        amountStroops = xlmToStroops(amountXlmInput.trim());
+      } catch {
+        showToast("error", "Enter a valid positive XLM amount (up to 7 decimals)");
+        return;
+      }
+      if (amountStroops <= 0n) {
+        showToast("error", "Amount must be greater than 0 XLM");
+        return;
+      }
+      const hash = await generateTaskHash(`attack:custom:${recipient}:${amountStroops.toString()}:${Date.now()}`);
+      await runAdversarialAttack({
+        id: "custom",
+        label: `Custom attack (${stroopsToXlm(amountStroops, 2)} XLM → ${shortenAddress(recipient, 5, 4)})`,
+        recipient,
+        amountStroops,
+        taskHash: hash,
+      });
+    },
+    [runAdversarialAttack, showToast]
+  );
+
   const handleResetToOnboarding = () => {
     setVault(null);
     setPolicy(null);
@@ -1118,6 +1197,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     setInitError(null);
     setTraceSteps([]);
     setUnlockedPayload(null);
+    setAttackAttempts([]);
     setBalanceHistory([]);
   };
 
@@ -1811,6 +1891,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                   onAttackRogueRecipient={handleAttackRogueRecipient}
                   onAttackPostFreeze={handleAttackPostFreeze}
                   onAttackReplay={handleAttackReplay}
+                  onAttackCustom={handleAttackCustom}
+                  attackAttempts={attackAttempts}
+                  merchantAddress={merchantAddress}
+                  contractId={activeContractId}
                   onClearTrace={() => setTraceSteps([])}
                 />
 
@@ -1845,6 +1929,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                   onAttackRogueRecipient={handleAttackRogueRecipient}
                   onAttackPostFreeze={handleAttackPostFreeze}
                   onAttackReplay={handleAttackReplay}
+                  onAttackCustom={handleAttackCustom}
+                  attackAttempts={attackAttempts}
+                  merchantAddress={merchantAddress}
+                  contractId={activeContractId}
                   onClearTrace={() => setTraceSteps([])}
                 />
               </motion.div>
@@ -1873,6 +1961,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                   onAttackRogueRecipient={handleAttackRogueRecipient}
                   onAttackPostFreeze={handleAttackPostFreeze}
                   onAttackReplay={handleAttackReplay}
+                  onAttackCustom={handleAttackCustom}
+                  attackAttempts={attackAttempts}
+                  merchantAddress={merchantAddress}
+                  contractId={activeContractId}
                   onClearTrace={() => setTraceSteps([])}
                 />
               </motion.div>

@@ -43,6 +43,22 @@ export interface TraceStep {
   txHash?: string;
 }
 
+export interface AttackAttempt {
+  id: string;
+  timestamp: string;
+  label: string;
+  recipient: string;
+  amountXlm: string;
+  amountStroops: bigint;
+  outcome: "blocked" | "permitted";
+  errorCode: number | null;
+  errorName: string;
+  detail: string;
+  executionKind: "simulation" | "submitted";
+  txHash?: string;
+  replayScenario?: "overlimit" | "rogue" | "freeze" | "replay" | "custom";
+}
+
 export interface UnlockedPayload {
   endpoint: string;
   title: string;

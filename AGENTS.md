@@ -16,7 +16,7 @@ Canonical reference for contributors and AI agents working in this monorepo.
 | `packages/sdk/` | `@aegis/sdk`: TypeScript client wrapping contract invocations & `aegis-x402-v1` HTTP 402 flow |
 | `packages/mcp-server/` | `@aegis/mcp-server`: Model Context Protocol stdio server exposing Aegis agent tools |
 | `apps/gateway/` | `@aegis/gateway`: HTTP 402 gateway serving paid endpoints & verifying Soroban RPC receipts |
-| `apps/web/` | `@aegis/web`: Interactive Vault & Agent Control Dashboard |
+| `apps/web/` | `@aegis/web`: Interactive Vault & Agent Control Dashboard (Defense Scoreboard, Custom Attack Console, x402 runner) |
 | `deployments/testnet.json` | Verified Stellar Testnet deployment metadata (contract ID, token SAC, RPC, deploy tx) |
 | `scripts/verify-e2e.mjs` | Live Stellar Testnet E2E verification, adversarial error checks, and git secret-leak scanner |
 | `docs/CONTRACT_SPEC.md` | Canonical ABI, error codes, event formats, storage rules, and HTTP 402 headers |
