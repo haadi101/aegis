@@ -104,7 +104,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
   const [quickAmount, setQuickAmount] = useState("2");
   const [copiedAddr, setCopiedAddr] = useState<string | null>(null);
 
-  // Ephemeral keys live strictly in client React refs — NEVER persisted or sent to server
+  // Ephemeral keys live strictly in client React refs (NEVER persisted or sent to server)
   const sandboxKeysRef = useRef<SandboxKeys | null>(null);
   const agentKeyRef = useRef<Keypair | null>(null);
 
@@ -707,7 +707,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           detail: `set_frozen(${String(freeze)}) on ledger #${res.ledger}`,
           txHash: res.txHash,
         });
-        showToast(freeze ? "info" : "ok", freeze ? "Vault frozen — all agent spends blocked" : "Vault unfrozen");
+        showToast(freeze ? "info" : "ok", freeze ? "Vault frozen: all agent spends blocked" : "Vault unfrozen");
         setBusyAction(null);
         void refreshOnChainState();
       } catch (err) {
@@ -852,7 +852,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         pushTrace({
           id: s4,
           phase: "200",
-          title: `HTTP 200 OK — ${endpoint.title} unlocked`,
+          title: `HTTP 200 OK · ${endpoint.title} unlocked`,
           status: "ok",
           txHash: payRes.txHash,
         });
@@ -1012,7 +1012,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           updateTrace(atkStep, {
             status: "error",
             title: `Blocked by Soroban · Error(Contract, #${e.code ?? "?"}) ${e.name}`,
-            detail: `${e.message} — 0.00 XLM moved.`,
+            detail: `${e.message} (0.00 XLM moved.)`,
             json: {
               sorobanError: e.code !== null ? `HostError: Error(Contract, #${e.code})` : e.raw.slice(0, 200),
               variant: e.name,
@@ -1028,7 +1028,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             errorCode: e.code,
             action: `Blocked: ${opts.label}`,
             amountXlm: `${stroopsToXlm(opts.amountStroops, 2)} XLM`,
-            detail: `Error(Contract, #${e.code ?? "?"}) ${e.name} — 0.00 XLM moved`,
+            detail: `Error(Contract, #${e.code ?? "?"}) ${e.name} (0.00 XLM moved)`,
             taskHash: opts.taskHash,
           });
           showToast(
@@ -1491,7 +1491,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                 whileHover={vault.frozen ? undefined : { y: -1 }}
                 whileTap={vault.frozen ? undefined : { scale: 0.97 }}
                 disabled={vault.frozen}
-                title={vault.frozen ? "Vault is frozen — unfreeze to run x402 payments" : undefined}
+                title={vault.frozen ? "Vault is frozen: unfreeze to run x402 payments" : undefined}
                 onClick={() => setActiveNav("x402")}
                 className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[#5466F9] px-4 text-[13px] font-medium text-white shadow-[0_2px_8px_rgba(84,102,249,0.28)] transition hover:bg-[#4556E8] disabled:cursor-not-allowed disabled:bg-[#B8BFC9] disabled:shadow-none"
               >

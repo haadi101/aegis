@@ -263,7 +263,7 @@ export async function fundWithFriendbot(publicKey: string): Promise<void> {
   const res = await fetch(url, { method: "GET" });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    // Friendbot returns 400 if already funded on testnet — tolerate idempotently
+    // Friendbot returns 400 if already funded on testnet (tolerate idempotently)
     if (body.includes("createAccountAlreadyExist")) return;
     throw new Error(`Friendbot funding failed (${res.status}): ${body.slice(0, 200)}`);
   }

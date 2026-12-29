@@ -49,7 +49,7 @@ function record(name, passed, detail = "", txHash = null) {
   results.push({ name, passed, detail, txHash });
   const icon = passed ? "PASS" : "FAIL";
   const txNote = txHash ? ` | ${EXPLORER_TX_BASE}/${txHash}` : "";
-  console.log(`[${icon}] ${name}${detail ? ` — ${detail}` : ""}${txNote}`);
+  console.log(`[${icon}] ${name}${detail ? ` - ${detail}` : ""}${txNote}`);
 }
 
 function isPlaceholder(val) {

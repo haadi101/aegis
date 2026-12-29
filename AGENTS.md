@@ -1,4 +1,4 @@
-# AGENTS.md — Engineering Guide for Aegis
+# AGENTS.md: Engineering Guide for Aegis
 
 Canonical reference for contributors and AI agents working in this monorepo.
 
@@ -13,10 +13,10 @@ Canonical reference for contributors and AI agents working in this monorepo.
 | Path | Purpose |
 |------|---------|
 | `contracts/aegis-vault/` | Soroban smart contract (`soroban-sdk = "22"`): multi-vault custody, policy checks, receipts |
-| `packages/sdk/` | `@aegis/sdk` — TypeScript client wrapping contract invocations & `aegis-x402-v1` HTTP 402 flow |
-| `packages/mcp-server/` | `@aegis/mcp-server` — Model Context Protocol stdio server exposing Aegis agent tools |
-| `apps/gateway/` | `@aegis/gateway` — HTTP 402 gateway serving paid endpoints & verifying Soroban RPC receipts |
-| `apps/web/` | `@aegis/web` — Interactive Vault & Agent Control Dashboard |
+| `packages/sdk/` | `@aegis/sdk`: TypeScript client wrapping contract invocations & `aegis-x402-v1` HTTP 402 flow |
+| `packages/mcp-server/` | `@aegis/mcp-server`: Model Context Protocol stdio server exposing Aegis agent tools |
+| `apps/gateway/` | `@aegis/gateway`: HTTP 402 gateway serving paid endpoints & verifying Soroban RPC receipts |
+| `apps/web/` | `@aegis/web`: Interactive Vault & Agent Control Dashboard |
 | `deployments/testnet.json` | Verified Stellar Testnet deployment metadata (contract ID, token SAC, RPC, deploy tx) |
 | `scripts/verify-e2e.mjs` | Live Stellar Testnet E2E verification, adversarial error checks, and git secret-leak scanner |
 | `docs/CONTRACT_SPEC.md` | Canonical ABI, error codes, event formats, storage rules, and HTTP 402 headers |
@@ -60,7 +60,7 @@ node scripts/verify-e2e.mjs --secret-scan-only
    - `persistent()` storage for vaults, agent policies, receipts, and owner vault lists with `BUMP_THRESHOLD = 17280` and `BUMP_AMOUNT = 518400` ledgers.
    - `instance()` storage for `NextVaultId` (starting at `1`).
 6. **HTTP 402 (`aegis-x402-v1`) Verification**:
-   - Challenge uses stateless HMAC-SHA256 (`AEGIS_CHALLENGE_SECRET` or CSPRNG `crypto.randomBytes(32)` per-runtime fallback). No `?recipient=` query override — always bills `AEGIS_MERCHANT_ADDRESS`.
+   - Challenge uses stateless HMAC-SHA256 (`AEGIS_CHALLENGE_SECRET` or CSPRNG `crypto.randomBytes(32)` per-runtime fallback). No `?recipient=` query override; always bills `AEGIS_MERCHANT_ADDRESS`.
    - Gateway validates challenge signature/expiry/endpoint/taskHash/recipient/contractId, checks replay guard (per-instance in-memory on Vercel serverless; on-chain `TaskHashReplayed #11` prevents double-settlement permanently), calls `getTransaction(txHash)` (`SUCCESS`), verifies the emitted Aegis `agent_pay` `ContractEvent`, and simulates read-only `get_receipt(vault_id, task_hash)` verifying `recipient`, `token`, `amount >= requiredAmount`, and `task_hash`.
    - Retry headers: `X-Aegis-Tx-Hash`, `X-Aegis-Vault-Id`, `X-Aegis-Task-Hash`, `X-Aegis-Challenge`.
 7. **Secrets & Evidence Discipline**:

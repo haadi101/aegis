@@ -133,7 +133,7 @@ export function OnboardingHero({
             Give AI agents a budget, never your private key.
           </h1>
           <p className="mt-2.5 max-w-[600px] text-[14px] leading-relaxed text-[#5F6577] sm:text-[15px]">
-            Let autonomous agents (Claude, Cursor, MCP) pay for APIs on Stellar with hard on-chain spend caps, whitelists, and an instant kill switch—so prompt injections can never drain your wallet.
+            Let autonomous agents (Claude, Cursor, MCP) pay for APIs on Stellar with hard on-chain spend caps, whitelists, and an instant kill switch, so prompt injections can never drain your wallet.
           </p>
         </motion.div>
 
@@ -464,7 +464,7 @@ export function OnboardingHero({
             <div className="mt-4 divide-y divide-[#ECEEF2]">
               {[
                 { num: 2, label: "Set spend limits, whitelists & kill switch" },
-                { num: 3, label: "Watch the agent pay for APIs—and get blocked when it goes rogue" },
+                { num: 3, label: "Watch the agent pay for APIs, and get blocked when it goes rogue" },
               ].map((item) => (
                 <div key={item.num} className="flex items-center gap-3 py-4 text-[13px] text-[#8C92A4] sm:text-sm">
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#E2E5EE] text-xs font-medium text-[#8C92A4]">

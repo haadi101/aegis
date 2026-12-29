@@ -1,4 +1,4 @@
-# Aegis — Policy-Enforced Smart Vaults & Autonomous HTTP 402 Rails on Stellar Soroban
+# Aegis: Policy-Enforced Smart Vaults & Autonomous HTTP 402 Rails on Stellar Soroban
 
 > **Give AI agents a budget, never your private key.**
 
@@ -10,7 +10,7 @@ Aegis lets humans lock funds inside a **multi-vault Soroban smart contract** on 
 | **Vault Contract ID** | [`CCMWCBYHPAVPSCBDGQUC5AH6CQ2SV4UWES4ORUBV4UEFX4YEQU6EKNWW`](https://stellar.expert/explorer/testnet/contract/CCMWCBYHPAVPSCBDGQUC5AH6CQ2SV4UWES4ORUBV4UEFX4YEQU6EKNWW) |
 | **WASM Hash** | `8df90b7b00b14b23884f7cd93e0d4badba9717b85dbad9c87dde6b89bc715aac` (`13,622` bytes) |
 | **Native XLM SAC** | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` |
-| **Live Demo** | [https://aegis-stellar-olive.vercel.app](https://aegis-stellar-olive.vercel.app) (Vercel Production — public, live HTTP 402 + 1-Click Testnet Sandbox) |
+| **Live Demo** | [https://aegis-stellar-olive.vercel.app](https://aegis-stellar-olive.vercel.app) (Vercel Production: public, live HTTP 402 + 1-Click Testnet Sandbox) |
 | **Protocol** | `aegis-x402-v1` (HTTP 402 Payment Required) |
 | **Explorer** | [Stellar Expert (Testnet)](https://stellar.expert/explorer/testnet) |
 
@@ -18,11 +18,11 @@ Aegis lets humans lock funds inside a **multi-vault Soroban smart contract** on 
 
 ## Why Aegis Wins on Soroban
 
-1. **Zero Custody Risk for Agent Keys** — Autonomous agents authenticate with their own delegated Stellar keypair (`agent.require_auth()`). The vault owner's secret key never leaves the owner's signer and is never exposed to LLM prompts, MCP servers, or API providers.
-2. **Defense-in-Depth On-Chain Guardrails** — Per-transaction caps, rolling-window budgets, recipient allowlists, session expiry timestamps, replay-proof `task_hash` receipts, instant vault freeze (kill switch), and permanent agent revocation are all enforced atomically inside Soroban WASM — not in soft app-layer prompts.
-3. **Emergency Owner Escape Hatch** — Freezing a vault (`set_frozen(true)`) immediately halts every `agent_pay` call, while `withdraw()` remains callable by the vault owner even when frozen so funds can never be trapped.
-4. **Trustless HTTP 402 (`aegis-x402-v1`) Verification** — Paid endpoints return a stateless HMAC-SHA256–signed `402` challenge. After paying on-chain, the gateway independently checks `getTransaction(txHash)` **and** simulates read-only `get_receipt(vault_id, task_hash)` on Soroban RPC before serving data.
-5. **Drop-In Agent Tooling** — Ships with a TypeScript SDK (`@aegis/sdk`), a Model Context Protocol server (`@aegis/mcp-server`) for Claude / Cursor / Antigravity, a live HTTP 402 gateway (`@aegis/gateway`), and an interactive web dashboard (`@aegis/web`).
+1. **Zero Custody Risk for Agent Keys:** Autonomous agents authenticate with their own delegated Stellar keypair (`agent.require_auth()`). The vault owner's secret key never leaves the owner's signer and is never exposed to LLM prompts, MCP servers, or API providers.
+2. **Defense-in-Depth On-Chain Guardrails:** Per-transaction caps, rolling-window budgets, recipient allowlists, session expiry timestamps, replay-proof `task_hash` receipts, instant vault freeze (kill switch), and permanent agent revocation are all enforced atomically inside Soroban WASM, not in soft app-layer prompts.
+3. **Emergency Owner Escape Hatch:** Freezing a vault (`set_frozen(true)`) immediately halts every `agent_pay` call, while `withdraw()` remains callable by the vault owner even when frozen so funds can never be trapped.
+4. **Trustless HTTP 402 (`aegis-x402-v1`) Verification:** Paid endpoints return a stateless HMAC-SHA256–signed `402` challenge. After paying on-chain, the gateway independently checks `getTransaction(txHash)` **and** simulates read-only `get_receipt(vault_id, task_hash)` on Soroban RPC before serving data.
+5. **Drop-In Agent Tooling:** Ships with a TypeScript SDK (`@aegis/sdk`), a Model Context Protocol server (`@aegis/mcp-server`) for Claude / Cursor / Antigravity, a live HTTP 402 gateway (`@aegis/gateway`), and an interactive web dashboard (`@aegis/web`).
 
 ---
 
@@ -158,7 +158,7 @@ Connect Aegis directly to **Claude Desktop**, **Cursor**, or **Antigravity** so 
 }
 ```
 
-> **Important:** Only ever supply a **delegated agent secret key** bounded by an on-chain Aegis policy — **never** an owner or treasury wallet key.
+> **Important:** Only ever supply a **delegated agent secret key** bounded by an on-chain Aegis policy, **never** an owner or treasury wallet key.
 
 ---
 
@@ -185,7 +185,7 @@ All entries below were executed and verified against live **Stellar Testnet** RP
 | QA E2E Vault `#1` (`agent_pay` + `get_receipt`, 1 XLM) | Verified | [`e5aec29b…82e00`](https://stellar.expert/explorer/testnet/tx/e5aec29b9a59e01584ee4c169c80cf249e8b9c252c7f0d475863670ea9182e00) |
 | Kill Switch `set_frozen(true)` + Emergency `withdraw` (5 XLM) | Verified | [freeze](https://stellar.expert/explorer/testnet/tx/b2badf6be29a3c9e812da809f8b7d7cbb6e2ee920630576c858c90d8b9ce8a9c) · [emergency withdraw](https://stellar.expert/explorer/testnet/tx/c3d9ee172405ff46361934e3961c2c4e0da3dbed9450e8a0b3883b4d860ba294) · [unfreeze](https://stellar.expert/explorer/testnet/tx/b139df30d20ed3db8a2cdcfc8ac970989fe1b2faa5fa7b9af54a3e40c5d6bdf5) |
 | `revoke_agent` + `#4 AgentRevoked` | Verified | [`f018a647…ca19e3`](https://stellar.expert/explorer/testnet/tx/f018a647fbb931994f7705c85a306db0fbc3f28b0c417868d33d6b2910ca19e3) (follow-up pay rejected `#4`) |
-| Adversarial Rejections (`verify-e2e.mjs`) | Verified | `15/15 passed` — `#7 PerTxCapExceeded`, `#8 RecipientNotAllowed`, `#11 TaskHashReplayed`, `#2 VaultFrozen`, `#4 AgentRevoked` |
+| Adversarial Rejections (`verify-e2e.mjs`) | Verified | `15/15 passed`: `#7 PerTxCapExceeded`, `#8 RecipientNotAllowed`, `#11 TaskHashReplayed`, `#2 VaultFrozen`, `#4 AgentRevoked` |
 | Automated Test Suites (`cargo` + `pnpm`) | Verified | `cargo test`: **14/14** · `@aegis/sdk`: **12/12** · `@aegis/gateway`: **3/3** · `@aegis/mcp-server`: **1/1** · `pnpm typecheck` & `pnpm build` (incl. `@aegis/web`): **0 errors** |
 | Secret-Leak Audit | Verified | `0` leaks across `78` tracked files |
 | Hosted Web Demo URL | **PASS** | [https://aegis-stellar-olive.vercel.app](https://aegis-stellar-olive.vercel.app) (HTTP 200 `/`, `/api/health`, `/api/config`; HTTP 402 on all 3 paid endpoints) |
@@ -209,4 +209,4 @@ All entries below were executed and verified against live **Stellar Testnet** RP
 
 ## License
 
-Built for **Stellar Hacks: Full Orbit**. Testnet software — review and audit before any mainnet deployment.
+Built for **Stellar Hacks: Full Orbit**. Testnet software. Review and audit before any mainnet deployment.

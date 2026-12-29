@@ -17,7 +17,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Aegis — Policy-Enforced Smart Vaults for AI Agents",
+  title: "Aegis: Policy-Enforced Smart Vaults for AI Agents",
   description:
     "Institutional smart vaults, delegated session keys, and verified HTTP 402 payment rails for autonomous AI agents on Stellar Soroban.",
 };

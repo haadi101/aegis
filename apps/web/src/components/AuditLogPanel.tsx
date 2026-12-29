@@ -117,7 +117,7 @@ export function AuditLogPanel({ entries, explorerBaseUrl }: AuditLogPanelProps) 
                                 : "text-[#18191F]"
                           )}
                         >
-                          {entry.amountXlm ?? "—"}
+                          {entry.amountXlm ?? "-"}
                         </div>
                         {isBlocked && (
                           <div className="font-mono text-[10px] text-red-600">
@@ -213,7 +213,7 @@ export function AuditLogPanel({ entries, explorerBaseUrl }: AuditLogPanelProps) 
                           )}
                         >
                           <span className={cn(isBlocked && "line-through decoration-red-300")}>
-                            {entry.amountXlm ?? "—"}
+                            {entry.amountXlm ?? "-"}
                           </span>
                           {isBlocked && (
                             <span className="block font-mono text-[10px] font-normal text-red-600">

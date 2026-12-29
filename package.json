@@ -2,7 +2,7 @@
   "name": "aegis-monorepo",
   "version": "0.1.0",
   "private": true,
-  "description": "Aegis — Policy-Enforced Smart Vaults & Autonomous HTTP 402 (x402) Payment Rails for AI Agents on Stellar Soroban",
+  "description": "Aegis: Policy-Enforced Smart Vaults & Autonomous HTTP 402 (x402) Payment Rails for AI Agents on Stellar Soroban",
   "packageManager": "pnpm@10.0.0",
   "engines": {
     "node": ">=20.0.0"

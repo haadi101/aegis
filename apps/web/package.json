@@ -2,7 +2,7 @@
   "name": "@aegis/web",
   "version": "0.1.0",
   "private": true,
-  "description": "Aegis Mission Control — Policy-Enforced Smart Vaults & Autonomous x402 Payment Terminal on Stellar Soroban",
+  "description": "Aegis Mission Control: Policy-Enforced Smart Vaults & Autonomous x402 Payment Terminal on Stellar Soroban",
   "scripts": {
     "dev": "next dev --port 3000",
     "build": "next build",
