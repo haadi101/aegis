@@ -52,6 +52,8 @@ export function AegisBrandMark({ className }: { className?: string }) {
   );
 }
 
+const EASE = [0.16, 1, 0.3, 1] as const;
+
 export function OnboardingHero({
   config,
   ledgerInfo,
@@ -74,10 +76,14 @@ export function OnboardingHero({
     onAttachVault(attachVaultId.trim(), attachContractId.trim(), attachAgent.trim() || undefined);
   };
 
+  const completedCount = initSteps.filter((s) => s.status === "done").length;
+  const progressPct =
+    initSteps.length > 0 ? Math.round((completedCount / initSteps.length) * 100) : 0;
+
   return (
     <div className="min-h-screen bg-white">
-      {/* Mercury-clean minimal header */}
-      <header className="mx-auto flex h-16 max-w-[1280px] items-center justify-between px-6 sm:px-10">
+      {/* Minimal Header */}
+      <header className="mx-auto flex h-16 max-w-[1280px] items-center justify-between px-5 sm:px-10">
         <div className="flex items-center gap-2.5">
           <AegisBrandMark className="h-7 w-7" />
           <span className="text-[14px] font-semibold tracking-[0.18em] text-[#18191F]">
@@ -85,9 +91,12 @@ export function OnboardingHero({
           </span>
         </div>
 
-        <div className="flex items-center gap-4 text-xs text-[#5F6577]">
+        <div className="flex items-center gap-3 text-xs text-[#5F6577]">
           <span className="hidden items-center gap-1.5 sm:inline-flex">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+            </span>
             <span className="font-medium text-[#18191F]">Stellar Testnet</span>
             {ledgerInfo && (
               <span className="font-mono text-[11px] tabular-nums text-[#8C92A4]">
@@ -109,35 +118,34 @@ export function OnboardingHero({
         </div>
       </header>
 
-      {/* Centered Mercury Onboarding Layout */}
-      <main className="mx-auto max-w-[920px] px-6 pt-8 pb-20 sm:px-8 sm:pt-12">
+      {/* Centered Mercury Onboarding */}
+      <main className="mx-auto max-w-[920px] px-5 pt-6 pb-20 sm:px-8 sm:pt-12">
         <motion.div
-          initial={{ opacity: 0, y: 10 }}
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 0.45, ease: EASE }}
         >
           <p className="text-[11px] font-medium tracking-[0.12em] text-[#8C92A4] uppercase">
             Aegis · Soroban Policy Vaults
           </p>
-          <h1 className="mt-2 text-3xl font-normal tracking-[-0.03em] text-[#18191F] sm:text-[36px] sm:leading-[1.15]">
+          <h1 className="mt-2 text-[28px] font-normal tracking-[-0.03em] text-[#18191F] sm:text-[38px] sm:leading-[1.12]">
             Launch your agent treasury
           </h1>
-          <p className="mt-2.5 text-[15px] text-[#5F6577]">
+          <p className="mt-2.5 max-w-[600px] text-[14px] leading-relaxed text-[#5F6577] sm:text-[15px]">
             Isolate XLM in a Soroban smart vault with delegated spend caps, an instant kill switch, and verified HTTP 402 rails.
           </p>
         </motion.div>
 
-        <div className="mt-10 grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start">
-          {/* Left: Mercury Numbered Checklist */}
+        <div className="mt-8 grid grid-cols-1 gap-7 sm:mt-10 lg:grid-cols-12 lg:items-start">
+          {/* Left: Numbered Stepper */}
           <motion.div
-            initial={{ opacity: 0, y: 12 }}
+            initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.5, delay: 0.06, ease: EASE }}
             className="lg:col-span-8"
           >
-            {/* Active Step 1 */}
             <div className="flex items-center gap-3">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#5466F9] text-xs font-medium text-white">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#5466F9] text-xs font-medium text-white shadow-[0_2px_8px_rgba(84,102,249,0.3)]">
                 1
               </span>
               <h2 className="text-[15px] font-medium text-[#18191F]">
@@ -145,9 +153,8 @@ export function OnboardingHero({
               </h2>
             </div>
 
-            {/* Active Step Card with Mercury Contour Lines */}
             <div className="mercury-card relative mt-4 overflow-hidden">
-              {/* Subtle Mercury-style wave contours in bottom-right */}
+              {/* Signature Subtle Contour Waves */}
               <svg
                 viewBox="0 0 260 120"
                 fill="none"
@@ -160,8 +167,8 @@ export function OnboardingHero({
                 <path d="M125 115 C 185 115, 215 98, 260 80" stroke="#EEF0FA" strokeWidth="1.2" />
               </svg>
 
-              {/* Subtle mode tabs inside card */}
-              <div className="flex items-center gap-1 border-b border-[#ECEEF2] px-5 pt-3.5 pb-3">
+              {/* Spring-Animated Mode Tabs */}
+              <div className="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-[#ECEEF2] px-4 pt-3.5 pb-3 sm:px-5">
                 {(
                   [
                     { id: "sandbox", label: "1-Click Sandbox" },
@@ -176,41 +183,46 @@ export function OnboardingHero({
                       type="button"
                       onClick={() => onSelectMode(tab.id)}
                       className={cn(
-                        "relative rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                        active
-                          ? "bg-[#F2F4F8] text-[#18191F]"
-                          : "text-[#8C92A4] hover:text-[#18191F]"
+                        "relative z-10 shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors",
+                        active ? "text-[#18191F]" : "text-[#8C92A4] hover:text-[#18191F]"
                       )}
                     >
+                      {active && (
+                        <motion.span
+                          layoutId="onboard-mode-pill"
+                          transition={{ type: "spring", stiffness: 460, damping: 34 }}
+                          className="absolute inset-0 -z-10 rounded-full bg-[#F2F4F8]"
+                        />
+                      )}
                       {tab.label}
                     </button>
                   );
                 })}
               </div>
 
-              <div className="relative z-10 p-6">
+              <div className="relative z-10 p-5 sm:p-6">
                 <AnimatePresence mode="wait">
                   {walletMode === "sandbox" && (
                     <motion.div
                       key="sandbox"
-                      initial={{ opacity: 0, y: 4 }}
+                      initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      transition={{ duration: 0.18 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.22, ease: EASE }}
                     >
                       <h3 className="text-[15px] font-medium text-[#18191F]">
                         Provision a live Testnet vault in one click
                       </h3>
 
-                      <ul className="mt-3.5 space-y-2 text-[13px] text-[#5F6577]">
-                        <li className="flex items-center gap-2.5">
-                          <Check className="h-3.5 w-3.5 shrink-0 text-[#5466F9]" />
+                      <ul className="mt-3.5 space-y-2.5 text-[13px] text-[#5F6577]">
+                        <li className="flex items-start gap-2.5">
+                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#5466F9]" />
                           <span>
                             Funds ephemeral Owner, Agent &amp; Merchant keys via Friendbot (10.00 XLM deposit)
                           </span>
                         </li>
-                        <li className="flex items-center gap-2.5">
-                          <Check className="h-3.5 w-3.5 shrink-0 text-[#5466F9]" />
+                        <li className="flex items-start gap-2.5">
+                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#5466F9]" />
                           <span>
                             Arms on-chain policy: 2.00 XLM/tx cap, 5.00 XLM/hr rolling window &amp; merchant whitelist
                           </span>
@@ -220,10 +232,11 @@ export function OnboardingHero({
                       <div className="mt-6 flex flex-wrap items-center gap-3">
                         <motion.button
                           type="button"
-                          whileTap={{ scale: 0.985 }}
+                          whileHover={{ y: -1 }}
+                          whileTap={{ scale: 0.98 }}
                           disabled={isInitializing || !config.contractId}
                           onClick={onLaunchSandbox}
-                          className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[#5466F9] px-6 text-[13px] font-medium text-white shadow-[0_1px_2px_rgba(84,102,249,0.28)] transition hover:bg-[#4556E8] disabled:cursor-not-allowed disabled:opacity-45"
+                          className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[#5466F9] px-6 text-[13px] font-medium text-white shadow-[0_2px_10px_rgba(84,102,249,0.28)] transition hover:bg-[#4556E8] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
                         >
                           {isInitializing ? (
                             <>
@@ -238,25 +251,39 @@ export function OnboardingHero({
                         <button
                           type="button"
                           onClick={() => onSelectMode("readonly")}
-                          className="text-xs font-medium text-[#5F6577] transition hover:text-[#18191F]"
+                          className="mx-auto text-xs font-medium text-[#5F6577] transition hover:text-[#18191F] sm:mx-0"
                         >
                           or inspect Vault #{config.demoVaultId ?? "1"}
                         </button>
                       </div>
 
-                      {/* Live Provisioning Steps */}
+                      {/* Animated Live Provisioning Trace */}
                       <AnimatePresence>
                         {initSteps.length > 0 && (
                           <motion.div
                             initial={{ opacity: 0, height: 0 }}
                             animate={{ opacity: 1, height: "auto" }}
                             exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: 0.3, ease: EASE }}
                             className="mt-5 overflow-hidden border-t border-[#ECEEF2] pt-4"
                           >
+                            {/* Smooth Progress Bar */}
+                            <div className="mb-4 h-1 w-full overflow-hidden rounded-full bg-[#EEF0F6]">
+                              <motion.div
+                                initial={{ width: 0 }}
+                                animate={{ width: `${Math.max(progressPct, 8)}%` }}
+                                transition={{ duration: 0.4, ease: EASE }}
+                                className="h-full rounded-full bg-[#5466F9]"
+                              />
+                            </div>
+
                             <div className="space-y-2.5">
                               {initSteps.map((step) => (
-                                <div
+                                <motion.div
                                   key={step.id}
+                                  initial={{ opacity: 0, x: -4 }}
+                                  animate={{ opacity: 1, x: 0 }}
+                                  transition={{ duration: 0.2 }}
                                   className="flex items-start justify-between gap-3 text-xs"
                                 >
                                   <div className="flex items-start gap-2.5">
@@ -305,7 +332,7 @@ export function OnboardingHero({
                                       <ArrowUpRight className="h-3 w-3" />
                                     </a>
                                   )}
-                                </div>
+                                </motion.div>
                               ))}
                             </div>
                           </motion.div>
@@ -323,10 +350,10 @@ export function OnboardingHero({
                   {walletMode === "freighter" && (
                     <motion.div
                       key="freighter"
-                      initial={{ opacity: 0, y: 4 }}
+                      initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      transition={{ duration: 0.18 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.22, ease: EASE }}
                     >
                       <h3 className="text-[15px] font-medium text-[#18191F]">
                         Connect Freighter on Stellar Testnet
@@ -336,10 +363,11 @@ export function OnboardingHero({
                       </p>
                       <motion.button
                         type="button"
-                        whileTap={{ scale: 0.985 }}
+                        whileHover={{ y: -1 }}
+                        whileTap={{ scale: 0.98 }}
                         disabled={isInitializing || !config.contractId}
                         onClick={onConnectFreighter}
-                        className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[#5466F9] px-6 text-[13px] font-medium text-white transition hover:bg-[#4556E8] disabled:opacity-45"
+                        className="mt-5 inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[#5466F9] px-6 text-[13px] font-medium text-white shadow-[0_2px_10px_rgba(84,102,249,0.28)] transition hover:bg-[#4556E8] disabled:opacity-45 sm:w-auto"
                       >
                         {isInitializing ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -359,10 +387,10 @@ export function OnboardingHero({
                     <motion.form
                       key="readonly"
                       onSubmit={handleAttachSubmit}
-                      initial={{ opacity: 0, y: 4 }}
+                      initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      transition={{ duration: 0.18 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.22, ease: EASE }}
                       className="space-y-3.5"
                     >
                       <h3 className="text-[15px] font-medium text-[#18191F]">
@@ -376,10 +404,10 @@ export function OnboardingHero({
                           value={attachContractId}
                           onChange={(e) => setAttachContractId(e.target.value)}
                           placeholder="C..."
-                          className="h-9 w-full rounded-lg border border-[#DFE3EB] bg-white px-3 font-mono text-xs text-[#18191F] focus:border-[#5466F9] focus:outline-none"
+                          className="h-10 w-full rounded-xl border border-[#DFE3EB] bg-white px-3 font-mono text-xs text-[#18191F] focus:border-[#5466F9] focus:outline-none"
                         />
                       </div>
-                      <div className="grid grid-cols-3 gap-3">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                         <div>
                           <label className="mb-1 block text-xs font-medium text-[#5F6577]">
                             Vault ID
@@ -388,10 +416,10 @@ export function OnboardingHero({
                             value={attachVaultId}
                             onChange={(e) => setAttachVaultId(e.target.value)}
                             placeholder="1"
-                            className="h-9 w-full rounded-lg border border-[#DFE3EB] bg-white px-3 font-mono text-xs text-[#18191F] focus:border-[#5466F9] focus:outline-none"
+                            className="h-10 w-full rounded-xl border border-[#DFE3EB] bg-white px-3 font-mono text-xs text-[#18191F] focus:border-[#5466F9] focus:outline-none"
                           />
                         </div>
-                        <div className="col-span-2">
+                        <div className="sm:col-span-2">
                           <label className="mb-1 block text-xs font-medium text-[#5F6577]">
                             Agent address <span className="text-[#8C92A4]">(optional)</span>
                           </label>
@@ -399,15 +427,16 @@ export function OnboardingHero({
                             value={attachAgent}
                             onChange={(e) => setAttachAgent(e.target.value)}
                             placeholder="G..."
-                            className="h-9 w-full rounded-lg border border-[#DFE3EB] bg-white px-3 font-mono text-xs text-[#18191F] focus:border-[#5466F9] focus:outline-none"
+                            className="h-10 w-full rounded-xl border border-[#DFE3EB] bg-white px-3 font-mono text-xs text-[#18191F] focus:border-[#5466F9] focus:outline-none"
                           />
                         </div>
                       </div>
                       <motion.button
                         type="submit"
-                        whileTap={{ scale: 0.985 }}
+                        whileHover={{ y: -1 }}
+                        whileTap={{ scale: 0.98 }}
                         disabled={isInitializing}
-                        className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[#5466F9] px-6 text-[13px] font-medium text-white transition hover:bg-[#4556E8] disabled:opacity-45"
+                        className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[#5466F9] px-6 text-[13px] font-medium text-white shadow-[0_2px_10px_rgba(84,102,249,0.28)] transition hover:bg-[#4556E8] disabled:opacity-45 sm:w-auto"
                       >
                         {isInitializing ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -425,20 +454,19 @@ export function OnboardingHero({
                 </AnimatePresence>
               </div>
 
-              {/* Subtle card footer matching Mercury */}
-              <div className="border-t border-[#ECEEF2] bg-[#F7F8FA] px-6 py-3.5 text-xs text-[#5F6577]">
+              <div className="border-t border-[#ECEEF2] bg-[#F7F8FA] px-5 py-3.5 text-xs text-[#5F6577] sm:px-6">
                 Ephemeral sandbox keys stay strictly in browser memory and are never transmitted to any server.
               </div>
             </div>
 
-            {/* Upcoming Steps (Mercury muted hairline list) */}
+            {/* Upcoming Steps */}
             <div className="mt-4 divide-y divide-[#ECEEF2]">
               {[
                 { num: 2, label: "Configure spend limits, rolling window & recipient whitelist" },
                 { num: 3, label: "Execute autonomous HTTP 402 micropayments verified on RPC" },
                 { num: 4, label: "Simulate prompt-injection attacks & verify Soroban rejections" },
               ].map((item) => (
-                <div key={item.num} className="flex items-center gap-3 py-4 text-sm text-[#8C92A4]">
+                <div key={item.num} className="flex items-center gap-3 py-4 text-[13px] text-[#8C92A4] sm:text-sm">
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#E2E5EE] text-xs font-medium text-[#8C92A4]">
                     {item.num}
                   </span>
@@ -448,18 +476,18 @@ export function OnboardingHero({
             </div>
           </motion.div>
 
-          {/* Right: Mercury Timeline Card */}
+          {/* Right: Live Network Deployment Timeline */}
           <motion.aside
-            initial={{ opacity: 0, y: 12 }}
+            initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.5, delay: 0.12, ease: EASE }}
             className="mercury-card p-5 lg:col-span-4"
           >
             <h3 className="text-[13px] font-medium text-[#18191F]">
               Live network deployment
             </h3>
 
-            <div className="mt-4 space-y-5 border-l border-[#E2E6F3] ml-1.5 pl-4">
+            <div className="mt-4 ml-1.5 space-y-5 border-l border-[#E2E6F3] pl-4">
               <div className="relative">
                 <span className="absolute -left-[21px] top-1 h-2 w-2 rounded-full bg-[#5466F9]" />
                 <div className="text-xs font-medium text-[#18191F]">Soroban contract</div>

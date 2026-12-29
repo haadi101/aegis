@@ -1,17 +1,62 @@
 "use client";
 
 import React from "react";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 
 export interface BalancePoint {
   label: string;
   value: number;
+  delta?: string;
 }
 
 interface BalanceChartProps {
   points: BalancePoint[];
+  accent?: "indigo" | "crimson";
 }
 
-export function BalanceChart({ points }: BalanceChartProps) {
+interface CustomTooltipProps {
+  active?: boolean;
+  payload?: Array<{ value?: number; payload?: BalancePoint }>;
+  label?: string;
+}
+
+function MercuryChartTooltip({ active, payload, label }: CustomTooltipProps) {
+  if (!active || !payload || payload.length === 0) return null;
+  const pt = payload[0]?.payload;
+  const val = typeof payload[0]?.value === "number" ? payload[0].value : 0;
+
+  return (
+    <div className="rounded-xl border border-[#ECEEF2] bg-white/95 px-3 py-2 shadow-[0_10px_30px_rgba(16,24,40,0.1)] backdrop-blur-md">
+      <div className="text-[11px] font-medium text-[#8C92A4]">{label}</div>
+      <div className="mt-0.5 flex items-baseline gap-1.5">
+        <span className="font-mono text-sm font-semibold tabular-nums text-[#18191F]">
+          {val.toFixed(2)} XLM
+        </span>
+        {pt?.delta && (
+          <span
+            className={
+              pt.delta.startsWith("+")
+                ? "font-mono text-[11px] font-medium text-emerald-600"
+                : "font-mono text-[11px] font-medium text-red-600"
+            }
+          >
+            {pt.delta}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function BalanceChart({ points, accent = "indigo" }: BalanceChartProps) {
   const safePoints: BalancePoint[] =
     points.length >= 2
       ? points
@@ -20,115 +65,77 @@ export function BalanceChart({ points }: BalanceChartProps) {
           { label: "Now", value: points[0]?.value ?? 10 },
         ];
 
-  const width = 520;
-  const height = 148;
-  const padTop = 14;
-  const padBottom = 26;
-  const padX = 4;
-  const chartH = height - padTop - padBottom;
-  const chartW = width - padX * 2;
+  const strokeColor = accent === "crimson" ? "#DC2626" : "#5466F9";
+  const gradientId = accent === "crimson" ? "aegisCrimsonFill" : "aegisIndigoFill";
 
   const values = safePoints.map((p) => p.value);
   const maxVal = Math.max(...values, 1);
   const minVal = Math.min(...values, 0);
-  const range = Math.max(maxVal - minVal, maxVal * 0.25, 1);
-  const yMin = Math.max(0, minVal - range * 0.15);
-  const yMax = maxVal + range * 0.15;
-
-  const coords = safePoints.map((p, i) => {
-    const x =
-      padX + (safePoints.length === 1 ? chartW : (i / (safePoints.length - 1)) * chartW);
-    const ratio = (p.value - yMin) / Math.max(yMax - yMin, 0.001);
-    const y = padTop + chartH - ratio * chartH;
-    return { x, y, label: p.label, value: p.value };
-  });
-
-  // Smooth cubic bezier path
-  let linePath = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
-  for (let i = 1; i < coords.length; i++) {
-    const prev = coords[i - 1];
-    const curr = coords[i];
-    const cpX = ((prev.x + curr.x) / 2).toFixed(1);
-    linePath += ` C ${cpX} ${prev.y.toFixed(1)}, ${cpX} ${curr.y.toFixed(1)}, ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`;
-  }
-
-  const baselineY = padTop + chartH;
-  const areaPath = `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${baselineY} L ${coords[0].x.toFixed(1)} ${baselineY} Z`;
-
-  // Pick up to 5 evenly spaced x-axis labels
-  const labelIndices =
-    coords.length <= 5
-      ? coords.map((_, i) => i)
-      : [0, Math.floor(coords.length * 0.25), Math.floor(coords.length * 0.5), Math.floor(coords.length * 0.75), coords.length - 1];
+  const pad = Math.max((maxVal - minVal) * 0.22, maxVal * 0.12, 0.5);
 
   return (
-    <div className="w-full select-none">
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="h-[148px] w-full overflow-visible"
-        role="img"
-        aria-label="Vault balance history"
-      >
-        <defs>
-          <linearGradient id="aegisMercuryFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#5466F9" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="#5466F9" stopOpacity="0.01" />
-          </linearGradient>
-        </defs>
+    <div className="h-[168px] w-full select-none">
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart
+          data={safePoints}
+          margin={{ top: 10, right: 8, left: 0, bottom: 0 }}
+        >
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={strokeColor} stopOpacity={0.22} />
+              <stop offset="75%" stopColor={strokeColor} stopOpacity={0.04} />
+              <stop offset="100%" stopColor={strokeColor} stopOpacity={0.0} />
+            </linearGradient>
+          </defs>
 
-        {/* Subtle baseline rule */}
-        <line
-          x1={padX}
-          y1={baselineY}
-          x2={width - padX}
-          y2={baselineY}
-          stroke="#ECEEF2"
-          strokeWidth="1"
-        />
+          <CartesianGrid
+            vertical={false}
+            stroke="#F1F3F7"
+            strokeDasharray="3 3"
+          />
 
-        {/* Soft gradient fill */}
-        <path d={areaPath} fill="url(#aegisMercuryFill)" />
+          <XAxis
+            dataKey="label"
+            axisLine={{ stroke: "#ECEEF2" }}
+            tickLine={false}
+            tick={{ fill: "#8C92A4", fontSize: 11 }}
+            dy={6}
+            interval="preserveStartEnd"
+          />
 
-        {/* Crisp Mercury indigo line */}
-        <path
-          d={linePath}
-          fill="none"
-          stroke="#5466F9"
-          strokeWidth="1.75"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+          <YAxis
+            hide
+            domain={[Math.max(0, minVal - pad), maxVal + pad]}
+          />
 
-        {/* Latest point dot */}
-        <circle
-          cx={coords[coords.length - 1].x}
-          cy={coords[coords.length - 1].y}
-          r="3.25"
-          fill="#5466F9"
-          stroke="#FFFFFF"
-          strokeWidth="1.5"
-        />
+          <Tooltip
+            content={<MercuryChartTooltip />}
+            cursor={{
+              stroke: strokeColor,
+              strokeWidth: 1,
+              strokeDasharray: "3 3",
+              strokeOpacity: 0.45,
+            }}
+          />
 
-        {/* Axis labels */}
-        {labelIndices.map((idx) => {
-          const pt = coords[idx];
-          const anchor =
-            idx === 0 ? "start" : idx === coords.length - 1 ? "end" : "middle";
-          return (
-            <text
-              key={`${idx}-${pt.label}`}
-              x={pt.x}
-              y={height - 4}
-              textAnchor={anchor}
-              fill="#8C92A4"
-              fontSize="11"
-              fontFamily="var(--font-inter), sans-serif"
-            >
-              {pt.label}
-            </text>
-          );
-        })}
-      </svg>
+          <Area
+            type="monotone"
+            dataKey="value"
+            stroke={strokeColor}
+            strokeWidth={2}
+            fill={`url(#${gradientId})`}
+            animationDuration={650}
+            animationEasing="ease-out"
+            dot={false}
+            activeDot={{
+              r: 4.5,
+              fill: strokeColor,
+              stroke: "#FFFFFF",
+              strokeWidth: 2,
+            }}
+          />
+        </AreaChart>
+      </ResponsiveContainer>
     </div>
   );
 }

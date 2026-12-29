@@ -49,6 +49,7 @@ import {
 } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import { AegisBrandMark, OnboardingHero } from "./OnboardingHero";
+import { AnimatedBalance } from "./AnimatedNumber";
 import { BalanceChart, type BalancePoint } from "./BalanceChart";
 import { OwnerPolicyPanel } from "./OwnerPolicyPanel";
 import { AgentConsolePanel } from "./AgentConsolePanel";
@@ -73,6 +74,8 @@ interface SandboxKeys {
 
 type NavSection = "home" | "x402" | "attacks" | "policy" | "activity";
 
+const EASE = [0.16, 1, 0.3, 1] as const;
+
 function nowTime(): string {
   return new Date().toLocaleTimeString("en-US", { hour12: false });
 }
@@ -87,15 +90,6 @@ function shortTime(): string {
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-}
-
-function splitXlmParts(stroops: bigint): { whole: string; frac: string } {
-  const str = stroopsToXlm(stroops, 2);
-  const [whole, frac = "00"] = str.split(".");
-  return {
-    whole: Number(whole).toLocaleString("en-US"),
-    frac: frac.padEnd(2, "0").slice(0, 2),
-  };
 }
 
 export function MissionControl({ initialConfig }: MissionControlProps) {
@@ -203,10 +197,13 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     ]);
   }, []);
 
-  const pushBalancePoint = useCallback((label: string, balanceStroops: bigint) => {
-    const val = Number(stroopsToXlm(balanceStroops, 2));
-    setBalanceHistory((prev) => [...prev.slice(-11), { label, value: val }]);
-  }, []);
+  const pushBalancePoint = useCallback(
+    (label: string, balanceStroops: bigint, delta?: string) => {
+      const val = Number(stroopsToXlm(balanceStroops, 2));
+      setBalanceHistory((prev) => [...prev.slice(-11), { label, value: val, delta }]);
+    },
+    []
+  );
 
   const updateTrace = useCallback((id: string, patch: Partial<TraceStep>) => {
     setTraceSteps((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
@@ -247,7 +244,8 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       overrideVaultId?: bigint,
       overrideAgent?: string,
       overrideClient?: AegisWebClient,
-      pointLabel?: string
+      pointLabel?: string,
+      delta?: string
     ) => {
       const c = overrideClient ?? client;
       const vid = overrideVaultId ?? vault?.id;
@@ -258,7 +256,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
         setVault(freshVault);
         setOwnerAddress(freshVault.owner);
         if (pointLabel) {
-          pushBalancePoint(pointLabel, freshVault.balance);
+          pushBalancePoint(pointLabel, freshVault.balance, delta);
         }
         if (ag) {
           try {
@@ -366,7 +364,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       setTotalDeposited(depAmount);
       setBalanceHistory([
         { label: "Init", value: 0 },
-        { label: "Deposit", value: 10 },
+        { label: "Deposit", value: 10, delta: "+10.00 XLM" },
         { label: shortTime(), value: 10 },
       ]);
       setActiveNav("home");
@@ -570,16 +568,17 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       setBusyAction("deposit");
       try {
         const res = await client.deposit(vault.id, ownerAddress, amount, getOwnerSigner());
+        const fmt = `+${stroopsToXlm(amount, 2)} XLM`;
         setTotalDeposited((prev) => prev + amount);
         appendAudit({
           badge: "DEPOSIT",
           actor: "owner",
           action: "Vault deposit",
-          amountXlm: `+${stroopsToXlm(amount, 2)} XLM`,
+          amountXlm: fmt,
           detail: `Confirmed on ledger #${res.ledger}`,
           txHash: res.txHash,
         });
-        await refreshOnChainState(undefined, undefined, undefined, shortTime());
+        await refreshOnChainState(undefined, undefined, undefined, shortTime(), fmt);
         showToast("ok", `Deposited ${stroopsToXlm(amount, 2)} XLM`);
       } catch (err) {
         const decoded = decodeContractError(err);
@@ -597,15 +596,16 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
       setBusyAction("withdraw");
       try {
         const res = await client.withdraw(vault.id, ownerAddress, ownerAddress, amount, getOwnerSigner());
+        const fmt = `-${stroopsToXlm(amount, 2)} XLM`;
         appendAudit({
           badge: "WITHDRAW",
           actor: "owner",
           action: vault.frozen ? "Emergency withdraw (while frozen)" : "Owner withdraw",
-          amountXlm: `-${stroopsToXlm(amount, 2)} XLM`,
+          amountXlm: fmt,
           detail: `Confirmed on ledger #${res.ledger}`,
           txHash: res.txHash,
         });
-        await refreshOnChainState(undefined, undefined, undefined, shortTime());
+        await refreshOnChainState(undefined, undefined, undefined, shortTime(), fmt);
         showToast("ok", `Withdrew ${stroopsToXlm(amount, 2)} XLM to owner wallet`);
       } catch (err) {
         const decoded = decodeContractError(err);
@@ -833,17 +833,18 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           verification: verifyBody.verification,
         });
 
+        const fmt = `-${stroopsToXlm(payAmount, 2)} XLM`;
         appendAudit({
           badge: "VERIFIED",
           actor: "agent",
           action: `x402 ${endpoint.title}`,
-          amountXlm: `-${stroopsToXlm(payAmount, 2)} XLM`,
+          amountXlm: fmt,
           detail: `GET ${endpoint.path} → 200 OK`,
           txHash: payRes.txHash,
           taskHash: challengeBody.taskHash,
         });
 
-        await refreshOnChainState(undefined, undefined, undefined, shortTime());
+        await refreshOnChainState(undefined, undefined, undefined, shortTime(), fmt);
         showToast("ok", `Unlocked ${endpoint.title} for ${challengeBody.amountFormatted}`);
       } catch (err) {
         const decoded = decodeContractError(err);
@@ -1076,7 +1077,6 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     setTimeout(() => setCopiedAddr(null), 1300);
   };
 
-  // Show Mercury Onboarding screen when no vault is loaded
   if (!vault) {
     return (
       <OnboardingHero
@@ -1097,30 +1097,40 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
     );
   }
 
-  // Rolling window & display metrics
   const windowEnd = policy ? policy.windowStart + policy.windowSeconds : 0;
   const windowExpired = policy ? nowSec >= windowEnd : false;
   const effectiveWindowSpent = policy && !windowExpired ? policy.windowSpent : 0n;
   const windowRemainingSec = policy ? Math.max(0, windowEnd - nowSec) : 0;
   const sessionExpired = policy ? nowSec > policy.expiresAt : false;
   const sessionRemainingSec = policy ? Math.max(0, policy.expiresAt - nowSec) : 0;
-  const balanceParts = splitXlmParts(vault.balance);
+  const balanceNumeric = Number(stroopsToXlm(vault.balance, 2));
 
-  const navItems: Array<{ id: NavSection; label: string; icon: React.ComponentType<{ className?: string }>; badge?: string }> = [
-    { id: "home", label: "Home", icon: Home },
-    { id: "x402", label: "x402 Payments", icon: Zap },
-    { id: "attacks", label: "Attack Lab", icon: ShieldAlert },
-    { id: "policy", label: "Policy Controls", icon: SlidersHorizontal },
-    { id: "activity", label: "Transactions", icon: ArrowLeftRight, badge: String(auditEntries.length) },
+  const navItems: Array<{
+    id: NavSection;
+    label: string;
+    shortLabel: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: string;
+  }> = [
+    { id: "home", label: "Home", shortLabel: "Home", icon: Home },
+    { id: "x402", label: "x402 Payments", shortLabel: "x402", icon: Zap },
+    { id: "attacks", label: "Attack Lab", shortLabel: "Attacks", icon: ShieldAlert },
+    { id: "policy", label: "Policy Controls", shortLabel: "Policy", icon: SlidersHorizontal },
+    {
+      id: "activity",
+      label: "Transactions",
+      shortLabel: "Activity",
+      icon: ArrowLeftRight,
+      badge: String(auditEntries.length),
+    },
   ];
 
   const modeInitials = walletMode === "sandbox" ? "SB" : walletMode === "freighter" ? "FR" : "RO";
 
   return (
     <div className="flex min-h-screen bg-white text-[#18191F]">
-      {/* Mercury Left Sidebar */}
+      {/* Desktop Left Sidebar */}
       <aside className="hidden w-[232px] shrink-0 flex-col border-r border-[#ECEEF2] bg-[#FBFBFC] md:flex">
-        {/* Workspace Title */}
         <button
           type="button"
           onClick={handleResetToOnboarding}
@@ -1133,37 +1143,38 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           </span>
         </button>
 
-        {/* Mercury Segmented Toggle ("Banking | Books" -> "Vault | x402") */}
+        {/* Spring Segmented Toggle */}
         <div className="px-3 pt-1 pb-3">
-          <div className="grid grid-cols-2 rounded-lg bg-[#EFEFF3] p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setActiveNav("home")}
-              className={cn(
-                "rounded-md py-1.5 font-medium transition",
-                activeNav !== "x402"
-                  ? "bg-white text-[#18191F] shadow-[0_1px_2px_rgba(16,24,40,0.06)]"
-                  : "text-[#5F6577] hover:text-[#18191F]"
-              )}
-            >
-              Vault
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveNav("x402")}
-              className={cn(
-                "rounded-md py-1.5 font-medium transition",
-                activeNav === "x402"
-                  ? "bg-white text-[#18191F] shadow-[0_1px_2px_rgba(16,24,40,0.06)]"
-                  : "text-[#5F6577] hover:text-[#18191F]"
-              )}
-            >
-              x402
-            </button>
+          <div className="relative grid grid-cols-2 rounded-lg bg-[#EFEFF3] p-0.5 text-xs">
+            {(
+              [
+                { id: "vault", label: "Vault", isActive: activeNav !== "x402", target: "home" as NavSection },
+                { id: "x402", label: "x402", isActive: activeNav === "x402", target: "x402" as NavSection },
+              ] as const
+            ).map((seg) => (
+              <button
+                key={seg.id}
+                type="button"
+                onClick={() => setActiveNav(seg.target)}
+                className={cn(
+                  "relative z-10 rounded-md py-1.5 font-medium transition-colors",
+                  seg.isActive ? "text-[#18191F]" : "text-[#5F6577] hover:text-[#18191F]"
+                )}
+              >
+                {seg.isActive && (
+                  <motion.span
+                    layoutId="sidebar-segment-pill"
+                    transition={{ type: "spring", stiffness: 460, damping: 34 }}
+                    className="absolute inset-0 -z-10 rounded-md bg-white shadow-[0_1px_2px_rgba(16,24,40,0.06)]"
+                  />
+                )}
+                {seg.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* Navigation Links */}
+        {/* Spring-Animated Sidebar Nav */}
         <nav className="flex-1 space-y-0.5 px-2.5">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -1174,12 +1185,17 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                 type="button"
                 onClick={() => setActiveNav(item.id)}
                 className={cn(
-                  "flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors",
-                  active
-                    ? "bg-[#EFEFF3] text-[#18191F]"
-                    : "text-[#5F6577] hover:bg-[#F3F4F8] hover:text-[#18191F]"
+                  "relative z-10 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors",
+                  active ? "text-[#18191F]" : "text-[#5F6577] hover:text-[#18191F]"
                 )}
               >
+                {active && (
+                  <motion.span
+                    layoutId="sidebar-active-pill"
+                    transition={{ type: "spring", stiffness: 440, damping: 34 }}
+                    className="absolute inset-0 -z-10 rounded-lg bg-[#EFEFF3]"
+                  />
+                )}
                 <span className="flex items-center gap-2.5">
                   <Icon className={cn("h-4 w-4", active ? "text-[#18191F]" : "text-[#8C92A4]")} />
                   <span>{item.label}</span>
@@ -1193,7 +1209,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             );
           })}
 
-          {/* Bookmarks Section (Mercury Signature) */}
+          {/* Bookmarks */}
           <div className="pt-6">
             <div className="mb-2 flex items-center justify-between px-2.5 text-[11px] font-medium text-[#8C92A4]">
               <span>Bookmarks</span>
@@ -1244,7 +1260,6 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           </div>
         </nav>
 
-        {/* Bottom Network Footer */}
         <div className="border-t border-[#ECEEF2] px-4 py-3 text-[11px] text-[#8C92A4]">
           <div className="flex items-center gap-1.5">
             <span
@@ -1265,8 +1280,8 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Mercury Top Utility Bar */}
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-[#ECEEF2] bg-white/95 px-6 backdrop-blur-md">
+        {/* Top Utility Bar */}
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-[#ECEEF2] bg-white/90 px-4 backdrop-blur-xl sm:px-6">
           <div className="flex items-center gap-3 text-xs text-[#8C92A4]">
             <button
               type="button"
@@ -1290,15 +1305,15 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3">
             {walletMode !== "readonly" && (
               <button
                 type="button"
                 onClick={() => setShowMoveMoney((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5F6577] transition hover:text-[#18191F]"
+                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium text-[#5F6577] transition hover:bg-[#F2F3F7] hover:text-[#18191F]"
               >
                 <ArrowLeftRight className="h-3.5 w-3.5" />
-                <span>Move funds</span>
+                <span className="hidden sm:inline">Move funds</span>
               </button>
             )}
 
@@ -1327,51 +1342,51 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           </div>
         </header>
 
-        {/* Top-Center Toast */}
+        {/* Top-Center Floating Toast */}
         <AnimatePresence>
           {toast && (
             <motion.div
-              initial={{ opacity: 0, y: -10, scale: 0.98 }}
+              initial={{ opacity: 0, y: -12, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.98 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="pointer-events-none fixed top-16 left-1/2 z-50 -translate-x-1/2 px-4"
+              exit={{ opacity: 0, y: -10, scale: 0.96 }}
+              transition={{ type: "spring", stiffness: 420, damping: 32 }}
+              className="pointer-events-none fixed top-16 left-1/2 z-50 w-max max-w-[92vw] -translate-x-1/2 px-3"
             >
               <div
                 className={cn(
-                  "pointer-events-auto flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium shadow-[0_8px_28px_rgba(16,24,40,0.12)]",
+                  "pointer-events-auto flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium shadow-[0_8px_28px_rgba(16,24,40,0.12)] backdrop-blur-xl",
                   toast.type === "error"
-                    ? "border-red-200 bg-red-50 text-red-700"
-                    : "border-[#ECEEF2] bg-white text-[#18191F]"
+                    ? "border-red-200 bg-red-50/95 text-red-700"
+                    : "border-[#ECEEF2] bg-white/95 text-[#18191F]"
                 )}
               >
                 <span
                   className={cn(
-                    "h-1.5 w-1.5 rounded-full",
+                    "h-1.5 w-1.5 shrink-0 rounded-full",
                     toast.type === "ok" && "bg-emerald-500",
                     toast.type === "error" && "bg-red-500",
                     toast.type === "info" && "bg-[#5466F9]"
                   )}
                 />
-                <span>{toast.text}</span>
+                <span className="truncate">{toast.text}</span>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* Main Scrollable Content */}
-        <main className="mx-auto w-full max-w-[1040px] flex-1 px-5 py-7 sm:px-8">
-          {/* Frozen Alert Strip (Mercury top banner style) */}
+        {/* Main Scrollable Content (extra bottom padding on mobile for bottom nav) */}
+        <main className="mx-auto w-full max-w-[1040px] flex-1 px-4 pt-6 pb-24 sm:px-8 sm:py-7 md:pb-12">
+          {/* Frozen Alert Banner */}
           <AnimatePresence>
             {vault.frozen && (
               <motion.div
                 initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-5 py-3 text-xs text-red-700"
+                className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-5 py-3 text-xs text-red-700"
               >
                 <div className="flex items-center gap-2.5">
-                  <span className="h-2 w-2 rounded-full bg-red-600" />
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-red-600" />
                   <span>
                     <strong className="font-semibold">Kill switch active.</strong> All delegated agent spends are blocked on-chain (#2 VaultFrozen). Owner emergency withdraw remains unlocked.
                   </span>
@@ -1390,10 +1405,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             )}
           </AnimatePresence>
 
-          {/* Greeting + Mercury Pill Action Bar */}
+          {/* Greeting + Horizontal-Scrollable Mercury Pill Bar */}
           <div className="mb-6">
             <div className="flex flex-wrap items-center gap-3">
-              <h1 className="text-[28px] font-normal tracking-[-0.03em] text-[#18191F]">
+              <h1 className="text-2xl font-normal tracking-[-0.03em] text-[#18191F] sm:text-[28px]">
                 Vault #{vault.id.toString()}
               </h1>
               <span
@@ -1420,13 +1435,13 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
               </span>
             </div>
 
-            {/* Iconic Mercury Pill Bar */}
-            <div className="mt-4 flex flex-wrap items-center gap-2">
+            <div className="no-scrollbar -mx-4 mt-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
               <motion.button
                 type="button"
-                whileTap={{ scale: 0.985 }}
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.97 }}
                 onClick={() => setActiveNav("x402")}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#5466F9] px-4 text-[13px] font-medium text-white shadow-[0_1px_2px_rgba(84,102,249,0.25)] transition hover:bg-[#4556E8]"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[#5466F9] px-4 text-[13px] font-medium text-white shadow-[0_2px_8px_rgba(84,102,249,0.28)] transition hover:bg-[#4556E8]"
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>Pay &amp; Fetch</span>
@@ -1434,42 +1449,46 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
 
               {walletMode !== "readonly" && (
                 <>
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.97 }}
                     onClick={() => setShowMoveMoney((v) => !v)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#F2F3F7] px-4 text-[13px] font-medium text-[#18191F] transition hover:bg-[#E7E9F0]"
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[#F2F3F7] px-4 text-[13px] font-medium text-[#18191F] transition hover:bg-[#E7E9F0]"
                   >
                     <Plus className="h-3.5 w-3.5 text-[#5F6577]" />
                     <span>Deposit</span>
-                  </button>
+                  </motion.button>
 
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.97 }}
                     onClick={() => setShowMoveMoney((v) => !v)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#F2F3F7] px-4 text-[13px] font-medium text-[#18191F] transition hover:bg-[#E7E9F0]"
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[#F2F3F7] px-4 text-[13px] font-medium text-[#18191F] transition hover:bg-[#E7E9F0]"
                   >
                     <ArrowDownLeft className="h-3.5 w-3.5 text-[#5F6577]" />
                     <span>{vault.frozen ? "Emergency withdraw" : "Withdraw"}</span>
-                  </button>
+                  </motion.button>
                 </>
               )}
 
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.97 }}
                 onClick={() => setActiveNav("attacks")}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#F2F3F7] px-4 text-[13px] font-medium text-[#18191F] transition hover:bg-[#E7E9F0]"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[#F2F3F7] px-4 text-[13px] font-medium text-[#18191F] transition hover:bg-[#E7E9F0]"
               >
                 <ShieldAlert className="h-3.5 w-3.5 text-[#5F6577]" />
                 <span>Attack Lab</span>
-              </button>
+              </motion.button>
 
               {walletMode !== "readonly" && (
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.97 }}
                   disabled={busyAction !== null}
                   onClick={() => handleToggleFreeze(!vault.frozen)}
                   className={cn(
-                    "inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] font-medium transition disabled:opacity-45",
+                    "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-[13px] font-medium transition disabled:opacity-45",
                     vault.frozen
                       ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                       : "bg-[#F2F3F7] text-[#18191F] hover:bg-red-50 hover:text-red-600"
@@ -1479,52 +1498,55 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   )}
                   <span>{vault.frozen ? "Unfreeze vault" : "Freeze vault"}</span>
-                </button>
+                </motion.button>
               )}
             </div>
 
-            {/* Expandable Inline Move Funds Bar */}
+            {/* Smooth Expandable Inline Move Funds Bar */}
             <AnimatePresence>
               {showMoveMoney && walletMode !== "readonly" && (
                 <motion.div
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: "auto" }}
                   exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.25, ease: EASE }}
                   className="overflow-hidden"
                 >
-                  <div className="mt-4 flex flex-wrap items-center gap-2.5 rounded-xl border border-[#ECEEF2] bg-[#FBFBFC] p-3.5">
+                  <div className="mt-4 flex flex-wrap items-center gap-2.5 rounded-2xl border border-[#ECEEF2] bg-[#FBFBFC] p-3.5">
                     <span className="text-xs font-medium text-[#5F6577]">Amount:</span>
-                    <div className="relative w-36">
+                    <div className="relative w-32 sm:w-36">
                       <input
                         type="number"
                         min="0.1"
                         step="0.5"
                         value={quickAmount}
                         onChange={(e) => setQuickAmount(e.target.value)}
-                        className="h-9 w-full rounded-lg border border-[#DFE3EB] bg-white pr-11 pl-3 font-mono text-xs tabular-nums text-[#18191F] focus:border-[#5466F9] focus:outline-none"
+                        className="h-9 w-full rounded-xl border border-[#DFE3EB] bg-white pr-11 pl-3 font-mono text-xs tabular-nums text-[#18191F] focus:border-[#5466F9] focus:outline-none"
                       />
                       <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[11px] text-[#8C92A4]">
                         XLM
                       </span>
                     </div>
-                    <button
+                    <motion.button
                       type="button"
+                      whileTap={{ scale: 0.97 }}
                       disabled={busyAction !== null}
                       onClick={() => handleDeposit(xlmToStroops(quickAmount))}
                       className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#5466F9] px-4 text-xs font-medium text-white transition hover:bg-[#4556E8] disabled:opacity-45"
                     >
                       {busyAction === "deposit" && <Loader2 className="h-3 w-3 animate-spin" />}
                       Deposit XLM
-                    </button>
-                    <button
+                    </motion.button>
+                    <motion.button
                       type="button"
+                      whileTap={{ scale: 0.97 }}
                       disabled={busyAction !== null}
                       onClick={() => handleWithdraw(xlmToStroops(quickAmount))}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white border border-[#DFE3EB] px-4 text-xs font-medium text-[#18191F] transition hover:bg-[#F2F3F7] disabled:opacity-45"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#DFE3EB] bg-white px-4 text-xs font-medium text-[#18191F] transition hover:bg-[#F2F3F7] disabled:opacity-45"
                     >
                       {busyAction === "withdraw" && <Loader2 className="h-3 w-3 animate-spin" />}
                       {vault.frozen ? "Emergency withdraw" : "Withdraw XLM"}
-                    </button>
+                    </motion.button>
                     <button
                       type="button"
                       onClick={() => setShowMoveMoney(false)}
@@ -1538,21 +1560,20 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             </AnimatePresence>
           </div>
 
-          {/* Section Content */}
+          {/* Section Views */}
           <AnimatePresence mode="wait">
             {activeNav === "home" && (
               <motion.div
                 key="home"
-                initial={{ opacity: 0, y: 6 }}
+                initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.22 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.25, ease: EASE }}
                 className="space-y-5"
               >
-                {/* Row 1: Exact Mercury Balance + Accounts Bento */}
+                {/* Row 1: Balance Chart + Accounts */}
                 <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                  {/* Balance Chart Card (7 cols) */}
-                  <section className="mercury-card p-6 lg:col-span-7">
+                  <section className="mercury-card mercury-card-interactive p-5 sm:p-6 lg:col-span-7">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5 text-[13px] font-medium text-[#5F6577]">
                         <span>Aegis balance</span>
@@ -1565,14 +1586,12 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                       </span>
                     </div>
 
-                    {/* Mercury Superscript Decimal Balance */}
+                    {/* Spring-Animated Superscript Balance */}
                     <div className="mt-1.5 flex items-baseline gap-1.5">
-                      <span className="text-[36px] font-normal tracking-[-0.03em] tabular-nums text-[#18191F]">
-                        {balanceParts.whole}
-                        <sup className="ml-0.5 text-[19px] font-normal text-[#18191F]">
-                          .{balanceParts.frac}
-                        </sup>
-                      </span>
+                      <AnimatedBalance
+                        value={balanceNumeric}
+                        className="text-[34px] font-normal tracking-[-0.03em] tabular-nums text-[#18191F] sm:text-[38px]"
+                      />
                       <span className="text-sm font-medium text-[#8C92A4]">XLM</span>
                     </div>
 
@@ -1594,11 +1613,13 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                       </div>
                     </div>
 
-                    <BalanceChart points={balanceHistory} />
+                    <BalanceChart
+                      points={balanceHistory}
+                      accent={vault.frozen ? "crimson" : "indigo"}
+                    />
                   </section>
 
-                  {/* Accounts & Limits Card (5 cols) */}
-                  <section className="mercury-card p-6 lg:col-span-5">
+                  <section className="mercury-card mercury-card-interactive p-5 sm:p-6 lg:col-span-5">
                     <div className="mb-4 flex items-center justify-between">
                       <h2 className="text-[15px] font-medium text-[#18191F]">
                         Accounts &amp; limits
@@ -1741,7 +1762,7 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
                   onClearTrace={() => setTraceSteps([])}
                 />
 
-                {/* Row 3: Money Movement / Activity */}
+                {/* Row 3: Money Movement */}
                 <AuditLogPanel
                   entries={auditEntries}
                   explorerBaseUrl={config.explorerBaseUrl}
@@ -1752,10 +1773,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             {activeNav === "x402" && (
               <motion.div
                 key="x402"
-                initial={{ opacity: 0, y: 6 }}
+                initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.22 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.25, ease: EASE }}
               >
                 <AgentConsolePanel
                   mode="x402"
@@ -1780,10 +1801,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             {activeNav === "attacks" && (
               <motion.div
                 key="attacks"
-                initial={{ opacity: 0, y: 6 }}
+                initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.22 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.25, ease: EASE }}
               >
                 <AgentConsolePanel
                   mode="attacks"
@@ -1808,10 +1829,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             {activeNav === "policy" && (
               <motion.div
                 key="policy"
-                initial={{ opacity: 0, y: 6 }}
+                initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.22 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.25, ease: EASE }}
               >
                 <OwnerPolicyPanel
                   vault={vault}
@@ -1831,10 +1852,10 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
             {activeNav === "activity" && (
               <motion.div
                 key="activity"
-                initial={{ opacity: 0, y: 6 }}
+                initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.22 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.25, ease: EASE }}
               >
                 <AuditLogPanel
                   entries={auditEntries}
@@ -1845,6 +1866,40 @@ export function MissionControl({ initialConfig }: MissionControlProps) {
           </AnimatePresence>
         </main>
       </div>
+
+      {/* Native-Feeling Mobile Bottom Navigation Bar (< md) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-[#ECEEF2] bg-white/90 px-2 pt-1.5 backdrop-blur-xl md:hidden"
+      >
+        <div className="grid grid-cols-5 gap-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeNav === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveNav(item.id)}
+                className={cn(
+                  "relative z-10 flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 text-[10px] font-medium transition-colors",
+                  active ? "text-[#5466F9]" : "text-[#8C92A4]"
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="mobile-nav-pill"
+                    transition={{ type: "spring", stiffness: 460, damping: 34 }}
+                    className="absolute inset-0 -z-10 rounded-xl bg-[#5466F9]/[0.08]"
+                  />
+                )}
+                <Icon className="h-4 w-4" />
+                <span>{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }

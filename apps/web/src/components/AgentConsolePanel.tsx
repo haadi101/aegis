@@ -30,6 +30,15 @@ interface AgentConsolePanelProps {
   onClearTrace: () => void;
 }
 
+const EASE = [0.16, 1, 0.3, 1] as const;
+
+const X402_STAGES = [
+  { key: "402", label: "402 Challenge" },
+  { key: "SIGN", label: "Agent Sign" },
+  { key: "VERIFY", label: "RPC Verify" },
+  { key: "200", label: "200 OK" },
+] as const;
+
 export function AgentConsolePanel({
   mode,
   walletMode,
@@ -95,6 +104,13 @@ export function AgentConsolePanel({
   const showX402 = mode === "both" || mode === "x402";
   const showAttacks = mode === "both" || mode === "attacks";
 
+  const isX402Trace = traceSteps.some((s) => s.phase === "402");
+  const getStageState = (key: string) => {
+    const match = traceSteps.find((s) => s.phase === key);
+    if (!match) return "idle";
+    return match.status;
+  };
+
   return (
     <div className="space-y-5">
       <div
@@ -107,12 +123,12 @@ export function AgentConsolePanel({
         {showX402 && (
           <section
             className={cn(
-              "mercury-card overflow-hidden",
+              "mercury-card mercury-card-interactive overflow-hidden",
               mode === "both" && "lg:col-span-7"
             )}
           >
-            <div className="flex items-center justify-between border-b border-[#ECEEF2] px-6 py-4">
-              <div>
+            <div className="flex items-center justify-between gap-3 border-b border-[#ECEEF2] px-5 py-4 sm:px-6">
+              <div className="min-w-0">
                 <h2 className="text-[15px] font-medium text-[#18191F]">
                   x402 Paid Endpoints
                 </h2>
@@ -131,7 +147,7 @@ export function AgentConsolePanel({
                 return (
                   <div
                     key={ep.id}
-                    className="flex flex-col justify-between gap-3 px-6 py-4 transition-colors hover:bg-[#FBFBFC] sm:flex-row sm:items-center"
+                    className="flex flex-col justify-between gap-3 px-5 py-4 transition-colors hover:bg-[#FBFBFC] sm:flex-row sm:items-center sm:px-6"
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-baseline gap-2">
@@ -152,10 +168,10 @@ export function AgentConsolePanel({
                       </span>
                       <motion.button
                         type="button"
-                        whileTap={{ scale: 0.98 }}
+                        whileTap={{ scale: 0.96 }}
                         disabled={isReadOnly || busyAction !== null}
                         onClick={() => onExecutePaidEndpoint(ep)}
-                        className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full bg-[#F2F3F7] px-3.5 text-xs font-medium text-[#18191F] transition hover:bg-[#5466F9] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                        className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#F2F3F7] px-3.5 text-xs font-medium text-[#18191F] transition hover:bg-[#5466F9] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         {isActive ? (
                           <>
@@ -178,11 +194,11 @@ export function AgentConsolePanel({
         {showAttacks && (
           <section
             className={cn(
-              "mercury-card overflow-hidden",
+              "mercury-card mercury-card-interactive overflow-hidden",
               mode === "both" && "lg:col-span-5"
             )}
           >
-            <div className="flex items-center justify-between border-b border-[#ECEEF2] px-6 py-4">
+            <div className="flex items-center justify-between gap-3 border-b border-[#ECEEF2] px-5 py-4 sm:px-6">
               <div>
                 <h2 className="text-[15px] font-medium text-[#18191F]">
                   Prompt-Injection Lab
@@ -191,7 +207,7 @@ export function AgentConsolePanel({
                   Real Soroban RPC rejections
                 </p>
               </div>
-              <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-[11px] font-medium text-red-600">
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-red-50 px-2.5 py-0.5 text-[11px] font-medium text-red-600">
                 0 XLM at risk
               </span>
             </div>
@@ -200,15 +216,16 @@ export function AgentConsolePanel({
               {attackScenarios.map((atk) => {
                 const isRunning = busyAction === `attack:${atk.id}`;
                 return (
-                  <button
+                  <motion.button
                     key={atk.id}
                     type="button"
+                    whileTap={{ scale: 0.99 }}
                     disabled={atk.disabled}
                     onClick={atk.onClick}
-                    className="group flex w-full items-center justify-between gap-3 px-6 py-3.5 text-left transition-colors hover:bg-[#FBFBFC] disabled:cursor-not-allowed disabled:opacity-45"
+                    className="group flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition-colors hover:bg-[#FBFBFC] disabled:cursor-not-allowed disabled:opacity-45 sm:px-6"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-[13px] font-medium text-[#18191F] group-hover:text-red-600">
                           {atk.title}
                         </span>
@@ -227,7 +244,7 @@ export function AgentConsolePanel({
                         `Run ${atk.code}`
                       )}
                     </span>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -235,17 +252,17 @@ export function AgentConsolePanel({
         )}
       </div>
 
-      {/* Execution Trace (animates in when active) */}
+      {/* Execution Trace with Live 4-Stage Stepper */}
       <AnimatePresence>
         {traceSteps.length > 0 && (
           <motion.section
-            initial={{ opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.28, ease: EASE }}
             className="mercury-card overflow-hidden"
           >
-            <div className="flex items-center justify-between border-b border-[#ECEEF2] px-6 py-3.5">
+            <div className="flex items-center justify-between border-b border-[#ECEEF2] px-5 py-3.5 sm:px-6">
               <h3 className="text-[13px] font-medium text-[#18191F]">
                 Live execution trace
               </h3>
@@ -258,9 +275,68 @@ export function AgentConsolePanel({
               </button>
             </div>
 
-            <div className="divide-y divide-[#ECEEF2] px-6 py-2">
+            {/* Animated 4-Stage x402 Protocol Stepper */}
+            {isX402Trace && (
+              <div className="border-b border-[#ECEEF2] bg-[#FBFBFC] px-5 py-3.5 sm:px-6">
+                <div className="grid grid-cols-4 gap-2">
+                  {X402_STAGES.map((stage, idx) => {
+                    const st = getStageState(stage.key);
+                    return (
+                      <div key={stage.key} className="flex flex-col gap-1.5">
+                        <div className="h-1 w-full overflow-hidden rounded-full bg-[#E6E9F0]">
+                          <motion.div
+                            initial={{ width: "0%" }}
+                            animate={{
+                              width:
+                                st === "ok"
+                                  ? "100%"
+                                  : st === "active"
+                                    ? "65%"
+                                    : st === "error"
+                                      ? "100%"
+                                      : "0%",
+                            }}
+                            transition={{ duration: 0.35, ease: EASE }}
+                            className={cn(
+                              "h-full rounded-full",
+                              st === "ok" && "bg-[#5466F9]",
+                              st === "active" && "bg-[#5466F9]/75",
+                              st === "error" && "bg-red-500"
+                            )}
+                          />
+                        </div>
+                        <div className="flex items-center gap-1 text-[11px]">
+                          <span className="font-mono text-[10px] text-[#8C92A4]">
+                            0{idx + 1}
+                          </span>
+                          <span
+                            className={cn(
+                              "truncate font-medium",
+                              st === "ok" && "text-[#18191F]",
+                              st === "active" && "text-[#5466F9]",
+                              st === "error" && "text-red-600",
+                              st === "idle" && "text-[#8C92A4]"
+                            )}
+                          >
+                            {stage.label}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="divide-y divide-[#ECEEF2] px-5 py-2 sm:px-6">
               {traceSteps.map((step) => (
-                <div key={step.id} className="py-3.5">
+                <motion.div
+                  key={step.id}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.22, ease: EASE }}
+                  className="py-3.5"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
                       <span className="flex h-4 w-4 shrink-0 items-center justify-center">
@@ -312,11 +388,11 @@ export function AgentConsolePanel({
                   )}
 
                   {step.json !== undefined && (
-                    <pre className="clean-scroll mt-2.5 ml-6 max-h-36 overflow-auto rounded-lg border border-[#ECEEF2] bg-[#F7F8FA] p-3 font-mono text-[11px] leading-relaxed text-[#343A4A]">
+                    <pre className="clean-scroll mt-2.5 ml-6 max-h-36 overflow-auto rounded-xl border border-[#ECEEF2] bg-[#F7F8FA] p-3 font-mono text-[11px] leading-relaxed text-[#343A4A]">
                       {JSON.stringify(step.json, null, 2)}
                     </pre>
                   )}
-                </div>
+                </motion.div>
               ))}
             </div>
           </motion.section>
@@ -327,13 +403,13 @@ export function AgentConsolePanel({
       <AnimatePresence>
         {unlockedPayload && (
           <motion.section
-            initial={{ opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.28, ease: EASE }}
             className="mercury-card overflow-hidden"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECEEF2] px-6 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECEEF2] px-5 py-3.5 sm:px-6">
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
                 <span className="text-[13px] font-medium text-[#18191F]">
@@ -351,7 +427,7 @@ export function AgentConsolePanel({
               </a>
             </div>
 
-            <div className="p-6">
+            <div className="p-5 sm:p-6">
               <div className="mb-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-[#5F6577]">
                 <span>
                   Settled:{" "}
@@ -366,7 +442,7 @@ export function AgentConsolePanel({
                   </span>
                 </span>
               </div>
-              <pre className="clean-scroll max-h-60 overflow-auto rounded-lg border border-[#ECEEF2] bg-[#F7F8FA] p-4 font-mono text-[11px] leading-relaxed text-[#18191F]">
+              <pre className="clean-scroll max-h-60 overflow-auto rounded-xl border border-[#ECEEF2] bg-[#F7F8FA] p-4 font-mono text-[11px] leading-relaxed text-[#18191F]">
                 {JSON.stringify(unlockedPayload.data, null, 2)}
               </pre>
             </div>
