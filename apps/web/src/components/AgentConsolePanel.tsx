@@ -11,6 +11,7 @@ import {
   type PaidEndpointSpec,
 } from "@/lib/config";
 import { cn } from "@/lib/utils";
+import type { X402Challenge } from "@/lib/aegis";
 import type { AttackAttempt, TraceStep, UnlockedPayload, WalletMode } from "./types";
 
 interface AgentConsolePanelProps {
@@ -26,12 +27,18 @@ interface AgentConsolePanelProps {
   attackAttempts: AttackAttempt[];
   merchantAddress: string | null;
   contractId: string;
+  pendingEscalation: {
+    endpoint: PaidEndpointSpec;
+    challenge: X402Challenge;
+    reqUrl: string;
+  } | null;
   onExecutePaidEndpoint: (endpoint: PaidEndpointSpec) => void;
   onAttackOverLimit: () => void;
   onAttackRogueRecipient: () => void;
   onAttackPostFreeze: () => void;
   onAttackReplay: () => void;
   onAttackCustom: (recipient: string, amountXlm: string) => void;
+  onEscalateProposal: () => void;
   onClearTrace: () => void;
 }
 
@@ -57,12 +64,14 @@ export function AgentConsolePanel({
   attackAttempts,
   merchantAddress,
   contractId,
+  pendingEscalation,
   onExecutePaidEndpoint,
   onAttackOverLimit,
   onAttackRogueRecipient,
   onAttackPostFreeze,
   onAttackReplay,
   onAttackCustom,
+  onEscalateProposal,
   onClearTrace,
 }: AgentConsolePanelProps) {
   const isReadOnly = walletMode === "readonly";
@@ -281,6 +290,37 @@ export function AgentConsolePanel({
           )}
         </section>
       )}
+
+      {/* Tier 2 Human-in-the-Loop Escalation Banner */}
+      <AnimatePresence>
+        {showX402 && pendingEscalation && (
+          <motion.section
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.24, ease: EASE }}
+            className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#C7CEFA] bg-[#F3F5FF] px-5 py-4 sm:px-6"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-[13px] font-semibold text-[#18191F]">
+                Above autonomous cap · Escalate to Owner Approval ({pendingEscalation.challenge.amountFormatted})
+              </div>
+              <p className="text-xs text-[#5F6577]">
+                Autonomous <code className="font-mono">agent_pay</code> was blocked on-chain. Queue this invoice via <code className="font-mono">propose_payment</code> so the vault owner can co-sign after verifying full chain details.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={isReadOnly || busyAction !== null}
+              onClick={onEscalateProposal}
+              className="inline-flex h-9 shrink-0 items-center gap-2 rounded-full bg-[#5466F9] px-4 text-xs font-medium text-white shadow-[0_2px_8px_rgba(84,102,249,0.28)] transition hover:bg-[#4556E8] disabled:opacity-45"
+            >
+              {busyAction === "propose" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>Escalate to Owner Approval (propose_payment)</span>
+            </button>
+          </motion.section>
+        )}
+      </AnimatePresence>
 
       {/* Execution Trace with Live 4-Stage Stepper (surfaced above the fold) */}
       <AnimatePresence>

@@ -47,15 +47,15 @@ describe("@aegis/gateway HTTP 402 server", () => {
     expect(health.contractId).toBe(TEST_CONTRACT);
     expect(health.merchantAddress).toBe(TEST_MERCHANT);
     expect(health.configured).toBe(true);
-    expect(health.endpoints).toHaveLength(3);
+    expect(health.endpoints).toHaveLength(4);
 
     const catalogRes = await fetch(`${baseUrl}/api/endpoints`);
     expect(catalogRes.status).toBe(200);
     const catalog = (await catalogRes.json()) as { endpoints: unknown[] };
-    expect(catalog.endpoints).toHaveLength(3);
+    expect(catalog.endpoints).toHaveLength(4);
   });
 
-  it("returns valid aegis-x402-v1 HTTP 402 challenges for all 3 paid endpoints", async () => {
+  it("returns valid aegis-x402-v1 HTTP 402 challenges for all 4 paid endpoints", async () => {
     for (const ep of PAID_ENDPOINTS) {
       const res = await fetch(`${baseUrl}${ep.path}`);
       expect(res.status).toBe(402);

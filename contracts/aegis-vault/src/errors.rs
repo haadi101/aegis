@@ -16,4 +16,7 @@ pub enum AegisError {
     InsufficientBalance = 10,
     TaskHashReplayed = 11,
     InvalidPolicy = 12,
+    TooManyPendingProposals = 13,
+    ProposalNotFound = 14,
+    ProposalNotPending = 15,
 }
