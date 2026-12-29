@@ -600,22 +600,26 @@ export class AegisWebClient {
   }
 
   async getProposal(proposalId: bigint | number): Promise<PaymentProposal | null> {
-    const raw = await this.simulateRead("get_proposal", [encodeU64(proposalId)]);
-    return parseProposal(raw);
+    const retval = await this.simulateRead("get_proposal", [encodeU64(proposalId)]);
+    if (!retval || retval.switch().name === "scvVoid") return null;
+    return parseProposal(scValToNative(retval));
   }
 
   async getVaultProposals(vaultId: bigint | number): Promise<bigint[]> {
-    const raw = await this.simulateRead("get_vault_proposals", [encodeU64(vaultId)]);
+    const retval = await this.simulateRead("get_vault_proposals", [encodeU64(vaultId)]);
+    if (!retval || retval.switch().name === "scvVoid") return [];
+    const raw = scValToNative(retval);
     if (!Array.isArray(raw)) return [];
     return raw.map((id) => BigInt(String(id)));
   }
 
   async getPendingProposalCount(vaultId: bigint | number, agent: string): Promise<number> {
-    const raw = await this.simulateRead("get_pending_proposal_count", [
+    const retval = await this.simulateRead("get_pending_proposal_count", [
       encodeU64(vaultId),
       encodeAddress(agent),
     ]);
-    return Number(raw ?? 0);
+    if (!retval || retval.switch().name === "scvVoid") return 0;
+    return Number(scValToNative(retval) ?? 0);
   }
 
   async proposePayment(
