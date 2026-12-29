@@ -34,19 +34,20 @@ export function AegisBrandMark({ className }: { className?: string }) {
       className={className}
       aria-hidden="true"
     >
-      <circle cx="14" cy="14" r="12.25" stroke="#18191F" strokeWidth="1.5" />
+      {/* Left architectural monolith */}
       <path
-        d="M14 6.5L19.5 9V13.8C19.5 17.35 17.15 20.1 14 21.25C10.85 20.1 8.5 17.35 8.5 13.8V9L14 6.5Z"
-        stroke="#18191F"
-        strokeWidth="1.4"
-        strokeLinejoin="round"
+        d="M3.75 23.5L12.6 4.5V11.3L8.05 23.5H3.75Z"
+        fill="#18191F"
       />
+      {/* Right architectural monolith */}
       <path
-        d="M11.6 14.1L13.2 15.7L16.5 12.2"
-        stroke="#5466F9"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        d="M24.25 23.5L15.4 4.5V11.3L19.95 23.5H24.25Z"
+        fill="#18191F"
+      />
+      {/* Indigo vault keystone */}
+      <path
+        d="M14 15.4L16.95 19.65L14 23.5L11.05 19.65L14 15.4Z"
+        fill="#5466F9"
       />
     </svg>
   );
